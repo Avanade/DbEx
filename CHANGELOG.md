@@ -2,6 +2,11 @@
 
 Represents the **NuGet** versions.
 
+## v3.6.0
+- *Enhancement:* Updated `OnRamp` to `2.5.0`; code-generation logging now only lists templates that created or updated an artefact (plus statistics where something changed), and the `CodeGen` statistics include the `GenOnceSkipped` count where non-zero.
+- *Enhancement:* Added the `-v|--verbose` console option (`MigrationArgsBase.IsVerbose`) to restore the previous verbose code-generation logging; i.e. list every template and artefact, including those unchanged or skipped.
+- *Enhancement:* Where `CodeGen` creates new migration scripts (within the `Migrations` directory) these can not have been applied as `Migrate` executes before `CodeGen` and only probes embedded resources. Where `Migrate` was also requested the command now fails (rebuild and re-run); otherwise, a warning is logged. Override `DatabaseMigrationBase.OnCodeGenMigrationScriptsCreated` to change this behavior.
+
 ## v3.5.0
 - *Enhancement:* Discover provider-specific `Script{Name}` templates from registered assemblies and local resources, with template-owned `COMMAND`/`HELP` metadata and effective defaults in database-independent CLI help.
 - *Enhancement:* Resolve omitted literal `Schema` parameter defaults from top-level `dbex.yaml` schema when available; reject invalid configuration when needed and otherwise retain existing literal defaults.

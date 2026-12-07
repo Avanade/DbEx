@@ -15,6 +15,7 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
     private const string AcceptPromptsOptionName = "accept-prompts";
     private const string DropSchemaObjectsName = "drop-schema-objects";
     private const string ExpectNoChangesName = "expect-no-changes";
+    private const string VerboseName = "verbose";
     private CommandArgument<MigrationCommand>? _commandArg;
     private CommandArgument? _additionalArgs;
     private CommandOption? _helpOption;
@@ -113,6 +114,7 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
         ConsoleOptions.Add(DropSchemaObjectsName, app.Option("-dso|--drop-schema-objects", "Drop all known schema objects before applying; bypasses automatic skip where all scripts are replacements.", CommandOptionType.NoValue));
         ConsoleOptions.Add(AcceptPromptsOptionName, app.Option("--accept-prompts", "Accept prompts; command should _not_ stop and wait for user confirmation (DROP or RESET commands).", CommandOptionType.NoValue));
         ConsoleOptions.Add(ExpectNoChangesName, app.Option("--expect-no-changes", "Indicates to expect no changes during code-generation (i.e. result in error on change).", CommandOptionType.NoValue));
+        ConsoleOptions.Add(VerboseName, app.Option("-v|--verbose", "Indicates verbose code-generation logging; lists all templates/artefacts, including those unchanged or skipped.", CommandOptionType.NoValue));
         _additionalArgs = app.Argument("args", "Additional arguments; 'Script' arguments (first being the script name) -or- 'Execute' (each being a file-path or raw SQL statement) -or- 'Inspect' (schema where applicable plus one or more table names).", multipleValues: true);
 
         OnBeforeExecute(app);
@@ -206,6 +208,11 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
             var enc = GetCommandOption(ExpectNoChangesName);
             if (enc is not null && enc.HasValue())
                 Args.ExpectNoChanges = true;
+
+            // Handle verbose.
+            var vo = GetCommandOption(VerboseName);
+            if (vo is not null && vo.HasValue())
+                Args.IsVerbose = true;
 
             return res;
         });
@@ -475,6 +482,9 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
 
         if (migrator.Args.ExpectNoChanges)
             migrator.Args.Logger.LogInformation("{Content}", $"Expect-no-changes");
+
+        if (migrator.Args.IsVerbose)
+            migrator.Args.Logger.LogInformation("{Content}", $"Verbose");
 
         additional?.Invoke(migrator.Args.Logger);
 

@@ -549,14 +549,23 @@ public abstract class DatabaseMigrationBase : IDisposable
         if (CodeGenConfigFile == null || !CodeGenConfigFile.Exists)
             throw new InvalidOperationException("Internal error; expected code-gen configuration file to be set and to exist; or alternatively, this method can be overridden to provide the custom code-generation functionality.");
 
-        // Create the code-generator arguments.
+        // Create the code-generator arguments; tracking any newly created migration scripts as these will not have been applied by the preceding Migrate command.
+        var createdMigrationScripts = new List<FileInfo>();
         var cga = new CodeGeneratorArgs
         {
             Logger = Args.Logger,
             OutputDirectory = Args.OutputDirectory,
             ScriptFileName = "Database.yaml",
             ConfigFileName = CodeGenConfigFile.FullName,
-            ExpectNoChanges = Args.ExpectNoChanges
+            ExpectNoChanges = Args.ExpectNoChanges,
+            IsVerbose = Args.IsVerbose,
+            ArtefactProcessed = artefact =>
+            {
+                if (artefact.Outcome == CodeGenOutcome.Created && !artefact.IsSimulation && IsMigrationScriptPath(artefact.FullPath))
+                    createdMigrationScripts.Add(new FileInfo(artefact.FullPath));
+
+                Args.ArtefactProcessed?.Invoke(artefact);
+            }
         };
 
         cga.Parameters.Add("__migrator", this);
@@ -572,7 +581,11 @@ public abstract class DatabaseMigrationBase : IDisposable
         try
         {
             var stats = await codeGenerator.GenerateAsync(cga.ConfigFileName).ConfigureAwait(false);
-            return (true, $", Files: Unchanged = {stats.NotChangedCount}, Updated = {stats.UpdatedCount}, Created = {stats.CreatedCount}, TotalLines = {stats.LinesOfCodeCount}");
+            if (createdMigrationScripts.Count > 0 && !OnCodeGenMigrationScriptsCreated(createdMigrationScripts))
+                return (false, null);
+
+            var skipped = stats.GenOnceSkippedCount == 0 ? string.Empty : $", GenOnceSkipped = {stats.GenOnceSkippedCount}";
+            return (true, $", Files: Unchanged = {stats.NotChangedCount}, Updated = {stats.UpdatedCount}, Created = {stats.CreatedCount}{skipped}, TotalLines = {stats.LinesOfCodeCount}");
         }
         catch (CodeGenException cgex)
         {
@@ -586,6 +599,43 @@ public abstract class DatabaseMigrationBase : IDisposable
             Logger.LogInformation("{Content}", string.Empty);
             return (false, null);
         }
+    }
+
+    /// <summary>
+    /// Invoked after code-generation where one or more new migration scripts (see <see cref="MigrationsNamespace"/>) were created.
+    /// </summary>
+    /// <param name="scripts">The newly created migration script files.</param>
+    /// <returns><c>true</c> to continue; otherwise, <c>false</c> to fail the command.</returns>
+    /// <remarks>Code-generation is executed after the <see cref="MigrationCommand.Migrate"/> command and migration scripts are only probed as embedded resources; as such, newly created scripts
+    /// can not be applied until the project has been rebuilt. Where <see cref="MigrationCommand.Migrate"/> was requested the default implementation will log an error and return <c>false</c>
+    /// to avoid subsequent commands executing against a partially migrated database; otherwise, a warning is logged and <c>true</c> is returned.</remarks>
+    protected virtual bool OnCodeGenMigrationScriptsCreated(IReadOnlyList<FileInfo> scripts)
+    {
+        var fail = Args.MigrationCommand.HasFlag(MigrationCommand.Migrate);
+        var level = fail ? LogLevel.Error : LogLevel.Warning;
+        Logger.Log(level, "{Content}", $"  Code-generation created {scripts.Count} new migration script(s) that have not been applied to the database:");
+        foreach (var script in scripts)
+        {
+            Logger.Log(level, "{Content}", $"    {script.FullName}");
+        }
+
+        Logger.Log(level, "{Content}", "  Rebuild the project (to embed the new script(s)) and re-run the migration to apply.");
+        Logger.LogInformation("{Content}", string.Empty);
+        return !fail;
+    }
+
+    /// <summary>
+    /// Indicates whether the <paramref name="path"/> is located within the <see cref="MigrationArgsBase.OutputDirectory"/> <see cref="MigrationsNamespace"/> directory (including sub-directories).
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    /// <returns><c>true</c> where a migration script path; otherwise, <c>false</c>.</returns>
+    protected bool IsMigrationScriptPath(string path)
+    {
+        if (Args.OutputDirectory is null || string.IsNullOrEmpty(path))
+            return false;
+
+        var directory = Path.GetFullPath(Path.Combine(Args.OutputDirectory.FullName, MigrationsNamespace)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(path).StartsWith(directory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -3,7 +3,7 @@
 /// <summary>
 /// Provides the base <see cref="DatabaseMigrationBase"/> arguments.
 /// </summary>
-public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
+public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase, OnRamp.ICodeGeneratorRunOptions
 {
     private readonly List<MigrationAssemblyArgs> _assemblies = [new MigrationAssemblyArgs(typeof(MigrationArgsBase).Assembly)];
     private readonly HashSet<ExplicitMigrationScript> _scripts = [];
@@ -178,6 +178,17 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
     public bool ExpectNoChanges { get; set; }
 
     /// <summary>
+    /// Indicates whether to use verbose code-generation logging; i.e. log every template and artefact, including those unchanged or skipped.
+    /// </summary>
+    /// <remarks>By default, code-generation only logs the templates that resulted in a created or updated artefact.</remarks>
+    public bool IsVerbose { get; set; }
+
+    /// <summary>
+    /// Gets or sets the callback invoked after a code-generation artefact is processed.
+    /// </summary>
+    public Action<OnRamp.CodeGenArtefact>? ArtefactProcessed { get; set; }
+
+    /// <summary>
     /// Gets or sets the <see cref="MigrationCommand.Reset"/> table filtering predicate.
     /// </summary>
     /// <remarks>This is additional to any pre-configured database provider specified <see cref="DatabaseMigrationBase.DataResetFilterPredicate"/>.</remarks>
@@ -310,6 +321,8 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
         EmitDotNetDateOnly = args.EmitDotNetDateOnly;
         EmitDotNetTimeOnly = args.EmitDotNetTimeOnly;
         DataResetFilterPredicate = args.DataResetFilterPredicate;
+        IsVerbose = args.IsVerbose;
+        ArtefactProcessed = args.ArtefactProcessed;
 
         if (args.ExecuteStatements == null)
             ExecuteStatements = null;

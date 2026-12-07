@@ -221,6 +221,8 @@ Options:
   -p|--param                 Parameter expressed as a 'Name=Value' pair (multiple can be specified).
   -eo|--entry-assembly-only  Use the entry assembly only (ignore all other assemblies).
   --accept-prompts           Accept prompts; command should _not_ stop and wait for user confirmation (DROP or RESET commands).
+  --expect-no-changes        Indicates to expect no changes during code-generation (i.e. result in error on change).
+  -v|--verbose               Indicates verbose code-generation logging; lists all templates/artefacts, including those unchanged or skipped.
 ```
 
 The [`DbEx.Test.Console`](./tests/DbEx.Test.Console) demonstrates how this can be leveraged. The command-line arguments need to be passed through to support the standard options. Additional methods exist to specify defaults or change behaviour as required. An example [`Program.cs`](./tests/DbEx.Test.Console/Program.cs) is as follows.

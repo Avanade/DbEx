@@ -1,0 +1,93 @@
+#nullable enable
+
+using DbEx.Migration;
+using DbEx.SqlServer.Migration;
+using Microsoft.Extensions.Logging;
+using NUnit.Framework;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace DbEx.Test;
+
+[TestFixture]
+public class CodeGenMigrationScriptTest
+{
+    private static readonly DirectoryInfo _output = new(Path.Combine(Path.GetTempPath(), "dbex-output"));
+
+    [Test]
+    public void IsMigrationScriptPath_ClassifiesPaths()
+    {
+        using var migrator = new TestMigration(MigrationCommand.CodeGen, new RecordingLogger());
+        Assert.Multiple(() =>
+        {
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations", "20260101-000000-create-x.sql")), Is.True);
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations", "Outbox", "20260101-000000-create-x.sql")), Is.True);
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Schema", "dbo", "Stored Procedures", "spX.sql")), Is.False);
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "MigrationsOther", "x.sql")), Is.False);
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations")), Is.False);
+            Assert.That(migrator.IsMigration(string.Empty), Is.False);
+        });
+
+        if (OperatingSystem.IsWindows())
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName.ToUpperInvariant(), "MIGRATIONS", "x.sql")), Is.True);
+    }
+
+    [Test]
+    public void IsMigrationScriptPath_NoOutputDirectory()
+    {
+        using var migrator = new TestMigration(MigrationCommand.CodeGen, new RecordingLogger(), null);
+        Assert.That(migrator.IsMigration(Path.Combine(Path.GetTempPath(), "Migrations", "x.sql")), Is.False);
+    }
+
+    [Test]
+    public void MigrationArgs_CopyFromCopiesCodeGenerationRunOptions()
+    {
+        Action<OnRamp.CodeGenArtefact> callback = _ => { };
+        var source = new MigrationArgs { IsVerbose = true, ArtefactProcessed = callback };
+        var destination = new MigrationArgs();
+
+        destination.CopyFrom(source);
+
+        Assert.That(destination.IsVerbose, Is.True);
+        Assert.That(destination.ArtefactProcessed, Is.SameAs(callback));
+    }
+
+    [TestCase(MigrationCommand.All, false)]
+    [TestCase(MigrationCommand.Migrate | MigrationCommand.CodeGen, false)]
+    [TestCase(MigrationCommand.CodeGen, true)]
+    [TestCase(MigrationCommand.CodeGen | MigrationCommand.Schema, true)]
+    public void OnCodeGenMigrationScriptsCreated_FailsWhereMigrateRequested(MigrationCommand command, bool expected)
+    {
+        var logger = new RecordingLogger();
+        using var migrator = new TestMigration(command, logger);
+        var file = new FileInfo(Path.Combine(_output.FullName, "Migrations", "20260101-000000-create-x.sql"));
+        Assert.That(migrator.ScriptsCreated([file]), Is.EqualTo(expected));
+        Assert.That(logger.Output, Does.Contain(file.FullName).And.Contain("Rebuild"));
+        Assert.That(logger.Levels, Does.Contain(expected ? LogLevel.Warning : LogLevel.Error));
+    }
+
+    private sealed class TestMigration(MigrationCommand command, ILogger logger, DirectoryInfo? output = null) : SqlServerMigration(new MigrationArgs(command, "Data Source=.;Initial Catalog=DbEx.Test.NotUsed") { Logger = logger, OutputDirectory = output })
+    {
+        public TestMigration(MigrationCommand command, ILogger logger) : this(command, logger, _output) { }
+
+        public bool IsMigration(string path) => IsMigrationScriptPath(path);
+
+        public bool ScriptsCreated(IReadOnlyList<FileInfo> scripts) => OnCodeGenMigrationScriptsCreated(scripts);
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        private readonly StringBuilder _output = new();
+        public string Output => _output.ToString();
+        public List<LogLevel> Levels { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Levels.Add(logLevel);
+            _output.AppendLine(formatter(state, exception));
+        }
+    }
+}
