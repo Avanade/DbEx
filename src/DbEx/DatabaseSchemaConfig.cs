@@ -156,6 +156,47 @@ public abstract class DatabaseSchemaConfig(DatabaseMigrationBase migration, bool
     public abstract string ToFullyQualifiedTableName(string? schema, string table);
 
     /// <summary>
+    /// Gets the provider-standard database identifier for a .NET-style name.
+    /// </summary>
+    /// <param name="name">The name to convert.</param>
+    /// <returns>The database identifier.</returns>
+    public virtual string ToDatabaseIdentifier(string name) => name.ThrowIfNullOrEmpty(nameof(name));
+
+    /// <summary>
+    /// Converts a .NET-style name to lower snake case.
+    /// </summary>
+    /// <param name="name">The name to convert.</param>
+    /// <returns>The lower snake-case name.</returns>
+    protected static string ToSnakeCaseIdentifier(string name)
+    {
+        name.ThrowIfNullOrEmpty(nameof(name));
+
+        var result = new StringBuilder(name.Length + 4);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var character = name[i];
+            if (character is '_' or '-')
+            {
+                if (result.Length > 0 && result[^1] != '_')
+                    result.Append('_');
+                continue;
+            }
+
+            if (char.IsUpper(character) && result.Length > 0 && result[^1] != '_' &&
+                (char.IsLower(name[i - 1]) || char.IsDigit(name[i - 1]) ||
+                 (i + 1 < name.Length && char.IsLower(name[i + 1]))))
+                result.Append('_');
+
+            result.Append(char.ToLowerInvariant(character));
+        }
+
+        while (result.Length > 0 && result[^1] == '_')
+            result.Length--;
+
+        return result.ToString();
+    }
+
+    /// <summary>
     /// Gets the corresponding .NET <see cref="Type"/> name for the specified <see cref="DbColumnSchema"/>.
     /// </summary>
     /// <param name="schema">The <see cref="DbColumnSchema"/>.</param>

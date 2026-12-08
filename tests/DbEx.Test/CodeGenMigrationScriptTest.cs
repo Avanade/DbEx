@@ -20,15 +20,15 @@ public class CodeGenMigrationScriptTest
     public void IsMigrationScriptPath_ClassifiesPaths()
     {
         using var migrator = new TestMigration(MigrationCommand.CodeGen, new RecordingLogger());
-        Assert.Multiple(() =>
+        using (Assert.EnterMultipleScope())
         {
             Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations", "20260101-000000-create-x.sql")), Is.True);
-            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations", "Outbox", "20260101-000000-create-x.sql")), Is.True);
+            Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations", "Nested", "20260101-000000-create-x.sql")), Is.True);
             Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Schema", "dbo", "Stored Procedures", "spX.sql")), Is.False);
             Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "MigrationsOther", "x.sql")), Is.False);
             Assert.That(migrator.IsMigration(Path.Combine(_output.FullName, "Migrations")), Is.False);
             Assert.That(migrator.IsMigration(string.Empty), Is.False);
-        });
+        }
 
         if (OperatingSystem.IsWindows())
             Assert.That(migrator.IsMigration(Path.Combine(_output.FullName.ToUpperInvariant(), "MIGRATIONS", "x.sql")), Is.True);
@@ -45,13 +45,14 @@ public class CodeGenMigrationScriptTest
     public void MigrationArgs_CopyFromCopiesCodeGenerationRunOptions()
     {
         Action<OnRamp.CodeGenArtefact> callback = _ => { };
-        var source = new MigrationArgs { IsVerbose = true, ArtefactProcessed = callback };
+        var source = new MigrationArgs { IsVerbose = true, ArtefactProcessed = callback, IsDeletedColumnName = "Deleted" };
         var destination = new MigrationArgs();
 
         destination.CopyFrom(source);
 
         Assert.That(destination.IsVerbose, Is.True);
         Assert.That(destination.ArtefactProcessed, Is.SameAs(callback));
+        Assert.That(destination.IsDeletedColumnName, Is.EqualTo("Deleted"));
     }
 
     [TestCase(MigrationCommand.All, false)]

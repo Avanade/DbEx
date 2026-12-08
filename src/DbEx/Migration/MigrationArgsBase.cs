@@ -316,6 +316,7 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase, OnRamp
         UpdatedByColumnName = args.UpdatedByColumnName;
         RowVersionColumnName = args.RowVersionColumnName;
         TenantIdColumnName = args.TenantIdColumnName;
+        IsDeletedColumnName = args.IsDeletedColumnName;
         RefDataCodeColumnName = args.RefDataCodeColumnName;
         RefDataTextColumnName = args.RefDataTextColumnName;
         EmitDotNetDateOnly = args.EmitDotNetDateOnly;

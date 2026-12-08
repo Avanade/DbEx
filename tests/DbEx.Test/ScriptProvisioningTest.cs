@@ -194,8 +194,6 @@ public class ScriptProvisioningTest
     [TestCase("sql", "create", "[Schema].[Name]", "-create-schema-name-table.sql")]
     [TestCase("pgsql", "create", "\"Schema\".\"Name\"", "-create-schema-name-table.pgsql")]
     [TestCase("mysql", "create", "`Name`", "-create-name-table.mysql")]
-    [TestCase("sql", "outbox", "[Schema].[Outbox]", "-create-schema-outbox-tables.sql")]
-    [TestCase("pgsql", "outbox", "\"Schema\".\"Outbox\"", "-create-schema-outbox-tables.pgsql")]
     [TestCase("sql", "schema", "[Name]", "-create-name-schema.sql")]
     [TestCase("pgsql", "schema", "\"Name\"", "-create-name-schema.pgsql")]
     public async Task BuiltInDefaults_ArePreserved(string provider, string name, string identifier, string filename)
@@ -205,6 +203,93 @@ public class ScriptProvisioningTest
         var file = ExportedFile();
         Assert.That(file.Name, Does.EndWith(filename));
         Assert.That(File.ReadAllText(file.FullName), Does.Contain(identifier));
+    }
+
+    [TestCase("sql")]
+    [TestCase("pgsql")]
+    public async Task OutboxScript_IsNotBuiltInButCanBeProvidedByAnExtension(string provider)
+    {
+        var logger = new RecordingLogger();
+        var args = CreateArgs(provider, false);
+        args.Logger = logger;
+        DbEx.Console.MigrationConsoleBase console = provider == "sql" ? new SqlServerMigrationConsole(args) : new PostgresMigrationConsole(args);
+        Assert.That(await console.RunAsync("--help"), Is.Zero, logger.Output);
+        Assert.That(logger.Output, Does.Not.Contain("script outbox"));
+
+        using var migrator = CreateMigrator(provider, args);
+        Assert.That(await migrator.CreateScriptAsync("outbox"), Is.False);
+        Assert.That(Directory.Exists(Path.Combine(_directory.FullName, "Migrations")), Is.False);
+
+        File.WriteAllText(Path.Combine(_directory.FullName, $"ScriptOutbox_{provider}.hbs"), "-- supplied by an extension");
+        Assert.That(await migrator.CreateScriptAsync("outbox"), Is.True);
+        Assert.That(File.ReadAllText(ExportedFile().FullName), Is.EqualTo("-- supplied by an extension"));
+    }
+
+    [TestCase("sql")]
+    [TestCase("pgsql")]
+    public async Task ProviderDatabaseScript_RetainsOnlyGenericEfGenerators(string provider)
+    {
+        var args = new OnRamp.CodeGeneratorArgs { OutputDirectory = _directory, ScriptFileName = "Database.yaml" };
+        args.Assemblies.Add(provider == "sql" ? typeof(SqlServerMigration).Assembly : typeof(PostgresMigration).Assembly);
+        args.Assemblies.Add(typeof(DbEx.CodeGen.Config.CodeGenConfig).Assembly);
+        var generator = await OnRamp.CodeGenerator.CreateAsync(args);
+        var generators = generator.Scripts.Generators ?? throw new InvalidOperationException("Provider script contains no generators.");
+        Assert.That(generators.Select(x => x.GetGenerator().GetType()), Is.EquivalentTo(new[]
+        {
+            typeof(DbEx.CodeGen.Generators.EfModelGenerator),
+            typeof(DbEx.CodeGen.Generators.EfModelBuilderGenerator)
+        }));
+    }
+
+    [TestCase("sql", "outbox: true")]
+    [TestCase("pgsql", "OutBoX: true")]
+    [TestCase("sql", "outbox: 'true'")]
+    public async Task LegacyOutboxConfiguration_FailsWithTheDefaultConfig(string provider, string yaml)
+    {
+        File.WriteAllText(Path.Combine(_directory.FullName, "dbex.yaml"), yaml);
+        using var migrator = CreateCodeGenMigrator(provider);
+        var (success, output) = await migrator.MigrateAndLogAsync();
+        Assert.That(success, Is.False);
+        Assert.That(output, Does.Contain("DbEx no longer provides outbox generation").And.Contain("derived CodeGen configuration"));
+    }
+
+    [TestCase("outbox: false\n")]
+    [TestCase("outbox:\n")]
+    [TestCase("")]
+    public async Task DefaultConfig_PreservesOtherExtensionProperties(string yaml)
+    {
+        Directory.CreateDirectory(Path.Combine(_directory.FullName, "Scripts"));
+        File.WriteAllText(Path.Combine(_directory.FullName, "Scripts", "Database.yaml"), """
+            configType: DbEx.CodeGen.Config.CodeGenConfig, DbEx
+            editorType: DbEx.Test.ScriptProvisioningTest+ProbeConfigEditor, DbEx.Test
+            generators: []
+            """);
+        File.WriteAllText(Path.Combine(_directory.FullName, "dbex.yaml"), yaml + "customProperty: retained\n");
+        using var migrator = CreateCodeGenMigrator("sql");
+        var (success, output) = await migrator.MigrateAndLogAsync();
+        Assert.That(success, Is.False);
+        Assert.That(output, Does.Contain("extension reached: retained"));
+    }
+
+    [TestCase("sql")]
+    [TestCase("pgsql")]
+    public async Task DerivedConfig_CanInheritProviderScriptAndHandleOutbox(string provider)
+    {
+        Directory.CreateDirectory(Path.Combine(_directory.FullName, "Scripts"));
+        Directory.CreateDirectory(Path.Combine(_directory.FullName, "Templates"));
+        File.WriteAllText(Path.Combine(_directory.FullName, "Scripts", "Database.yaml"), """
+            configType: DbEx.Test.ScriptProvisioningTest+ExtendedCodeGenConfig, DbEx.Test
+            inherits:
+            - Database.yaml
+            generators:
+            - { type: 'DbEx.Test.ScriptProvisioningTest+ExtensionGenerator, DbEx.Test', template: ExtensionMarker, file: extension.txt }
+            """);
+        File.WriteAllText(Path.Combine(_directory.FullName, "Templates", "ExtensionMarker.hbs"), "{{Marker}}");
+        File.WriteAllText(Path.Combine(_directory.FullName, "dbex.yaml"), "outbox: true\ncustomProperty: retained\n");
+        using var migrator = CreateCodeGenMigrator(provider);
+        var (success, output) = await migrator.MigrateAndLogAsync();
+        Assert.That(success, Is.True, output);
+        Assert.That(File.ReadAllText(Path.Combine(_directory.FullName, "extension.txt")), Is.EqualTo("True:retained"));
     }
 
     [Test]
@@ -592,7 +677,42 @@ public class ScriptProvisioningTest
         _ => new MySqlMigration(args)
     };
 
+    private DatabaseMigrationBase CreateCodeGenMigrator(string provider)
+    {
+        var args = CreateArgs(provider, false);
+        args.MigrationCommand = MigrationCommand.CodeGen;
+        return provider == "sql" ? new NoDbSqlServerMigration(args) : new NoDbPostgresMigration(args);
+    }
+
     private FileInfo ExportedFile() => new DirectoryInfo(Path.Combine(_directory.FullName, "Migrations")).GetFiles().Single();
+
+    public sealed class ProbeConfigEditor : OnRamp.Config.IConfigEditor
+    {
+        public Task BeforePrepareAsync(OnRamp.Config.IRootConfig config)
+            => throw new OnRamp.CodeGenException($"extension reached: {((DbEx.CodeGen.Config.CodeGenConfig)config).GetExtraProperty<string>("customProperty")}");
+    }
+
+    public sealed class ExtendedCodeGenConfig : DbEx.CodeGen.Config.CodeGenConfig
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("outbox")]
+        public bool Outbox { get; set; }
+
+        public string Marker => $"{Outbox}:{GetExtraProperty<string>("customProperty")}";
+
+        protected override Task PrepareAsync() => Task.CompletedTask;
+    }
+
+    public sealed class ExtensionGenerator : OnRamp.Generators.CodeGeneratorBase<ExtendedCodeGenConfig> { }
+
+    private sealed class NoDbSqlServerMigration(MigrationArgs args) : SqlServerMigration(args)
+    {
+        protected override Task<bool> DatabaseExistsAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
+
+    private sealed class NoDbPostgresMigration(MigrationArgs args) : PostgresMigration(args)
+    {
+        protected override Task<bool> DatabaseExistsAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
 
     private sealed class RecordingLogger : ILogger
     {

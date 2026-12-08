@@ -61,6 +61,9 @@ public class PostgresSchemaConfig(PostgresMigration migration) : DatabaseSchemaC
     public override string ToFullyQualifiedTableName(string? schema, string table) => string.IsNullOrEmpty(schema) ? $"\"{table}\"" : $"\"{schema}\".\"{table}\"";
 
     /// <inheritdoc/>
+    public override string ToDatabaseIdentifier(string name) => ToSnakeCaseIdentifier(name);
+
+    /// <inheritdoc/>
     public override void PrepareMigrationArgs()
     {
         base.PrepareMigrationArgs();

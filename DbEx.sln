@@ -32,11 +32,6 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DbEx.Test.Console", "tests\
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DbEx.Test.Error", "tests\DbEx.Test.Error\DbEx.Test.Error.csproj", "{2069346C-9769-48DF-B71F-A58ED6A2192B}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Docs", "Docs", "{BB01353C-4FB3-4D61-899C-1A1D8F0AA268}"
-	ProjectSection(SolutionItems) = preProject
-		docs\SqlServerEventOutbox.md = docs\SqlServerEventOutbox.md
-	EndProjectSection
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DbEx.SqlServer", "src\DbEx.SqlServer\DbEx.SqlServer.csproj", "{74DF6A5E-4F95-467A-8F64-5A4DBC3AAFFC}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DbEx.MySql", "src\DbEx.MySql\DbEx.MySql.csproj", "{2B2BD40D-46FD-4582-994D-39D8056DE55E}"

@@ -60,7 +60,7 @@ Command | Description
 `Drop` | Drop the existing database (where it already exists).
 `Create` | Create the database (where it does not already exist).
 [`Migrate`](#Migrate) | Being the upgrading of a database overtime using order-based migration scripts; the tool is consistent with the philosophy of [DbUp](https://dbup.readthedocs.io/en/latest/philosophy-behind-dbup/) to enable.
-`CodeGen` | Provides opportunity to integrate a code-generation step where applicable (none by default).
+`CodeGen` | Provides opportunity to integrate a [code-generation](#CodeGen) step; enabled automatically where a `dbex.yaml` configuration file is found.
 [`Schema`](#Schema) | There are a number of database schema objects that can be managed outside of the above migrations, that are dropped and (re-)applied to the database using their native `Create` statement.
 `Reset` | Resets the database by deleting all existing data (exclusions can be configured).
 [`Data`](#Data) | There is data, for example *Reference Data* that needs to be applied to a database. This provides a simpler configuration than specifying the required SQL statements directly (which is also supported). This is _also_ useful for setting up Master and Transaction data for the likes of testing scenarios.
@@ -97,6 +97,28 @@ A migration script can contain basic moustache value replacement syntax such as 
 It is recommended that each script be enclosed by a transaction that can be rolled back in the case of error; otherwise, a script could be partially applied and will then need manual intervention to resolve.
 
 _Note_: There are _special case_ scripts that will be executed pre- and post- migration deployments. In that any scripts ending with `.pre.deploy.sql` will always be executed before the migrations are attempted, and any scripts ending with `.post.deploy.sql` will always be executed after all the migrations have successfully executed. Finally, any scripts ending with `.post.database.create.sql` will only be executed when (after) the database is created.
+
+<br/>
+
+### CodeGen
+
+Database-driven by-convention code-generation (leverages [`OnRamp`](https://github.com/avanade/onramp)) is enabled where a `dbex.yaml` configuration file exists within the output directory (generally the database project root). The database schema is inferred at code-generation time, with the configuration used to select the tables and override the inferred columns where required; see the test [`dbex.yaml`](./tests/DbEx.Test.Console/dbex.yaml) for an example.
+
+The configuration is defined by the [`dbex.json`](./schema/dbex.json) JSON schema, which can be referenced within the YAML to enable editor intellisense and validation:
+
+``` yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Avanade/DbEx/refs/heads/main/schema/dbex.json
+```
+
+The configuration reference documentation is as follows:
+
+Config | Description
+-|-
+[`CodeGeneration`](./docs/CodeGeneration.md) | The root `dbex.yaml` configuration.
+[`Table`](./docs/Table.md) | The database table configuration.
+[`Column`](./docs/Column.md) | The database column configuration.
+
+_Note_: Both the JSON schema and the documentation are generated from the underlying [configuration](./src/DbEx/CodeGen/Config) using the [`DbEx.Tooling.Console`](./tools/DbEx.Tooling.Console/generate.ps1); these should not be edited directly.
 
 <br/>
 
@@ -324,7 +346,7 @@ For **an omitted parameter whose literal template default is exactly `Schema`**,
 2. The top-level string `schema` in `dbex.yaml` under the configured output directory.
 3. Literal `Schema` when the file or key is absent.
 
-Explicit input, including explicit `Schema` or null, is not replaced. Other defaults such as `Name` and `Outbox` are unchanged. Existing built-in templates with a `Schema` default participate in this lookup; the built-in `script schema` template defaults to `Name`, so it is unchanged. No YAML file is required for explicit-only exports or other literal defaults.
+Explicit input, including explicit `Schema` or null, is not replaced. Other defaults such as `Name` are unchanged. Existing built-in templates with a `Schema` default participate in this lookup; the built-in `script schema` template defaults to `Name`, so it is unchanged. No YAML file is required for explicit-only exports or other literal defaults.
 
 YAML is read only when a Schema default needs resolution. At that point malformed YAML, duplicate keys, a non-mapping document, or a present blank/null/non-string `schema` produces an error before writing a migration. No CodeGen, database inspection, or configuration rewrite occurs. Help uses the same resolution rules to display effective defaults and honors assembly, output, entry-assembly-only, and named parameter options even after `--help`.
 

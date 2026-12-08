@@ -9,7 +9,7 @@ namespace DbEx.Test.Console
             .Create<Program>("Data Source=127.0.0.1,1433;Initial Catalog=DbEx.Console;User id=sa;Password=yourStrong(!)Password;TrustServerCertificate=true")
             .Configure(c =>
             {
-                c.Args.AddSchemaOrder("Test", "Outbox");
+                c.Args.AddSchemaOrder("Test");
                 c.Args.IncludeExtendedSchemaScripts();
                 c.Args.DataParserArgs.Parameter("DefaultName", "Bazza")
                                      .Parameter("jane_name", "Jane")

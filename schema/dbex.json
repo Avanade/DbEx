@@ -5,6 +5,7 @@
     "CodeGeneration": {
       "type": "object",
       "title": "Database-driven by-convention code-generation.",
+      "description": "The \u0060CodeGeneration\u0060 configuration is the root of the YAML file that drives the database-driven by-convention code-generation.",
       "properties": {
         "schema": {
           "type": "string",
@@ -76,21 +77,6 @@
           "title": "The default \u0060UpdatedOn\u0060 column name.",
           "description": "Defaults to \u0060UpdatedOn\u0060."
         },
-        "outbox": {
-          "type": "boolean",
-          "title": "Indicates whether to generate the transactional-outbox database capabilities.",
-          "description": "Defaults to \u0060false\u0060."
-        },
-        "outboxSchema": {
-          "type": "string",
-          "title": "The database schema name for the outbox tables and related objects.",
-          "description": "Defaults to \u0060{schema}\u0060."
-        },
-        "outboxName": {
-          "type": "string",
-          "title": "The database table base name for the outbox tables and related objects.",
-          "description": "Defaults to \u0060Outbox\u0060."
-        },
         "tables": {
           "type": [
             "array",
@@ -107,6 +93,7 @@
     "Table": {
       "type": "object",
       "title": "Database table configuration.",
+      "description": "The \u0060Table\u0060 configuration defines a database table that is to be code-generated; it is specified within the \u0060CodeGeneration\u0060 \u0060tables\u0060 collection. The table schema (columns) is inferred from the database at code-generation time.",
       "properties": {
         "name": {
           "type": "string",
@@ -212,6 +199,7 @@
     "Column": {
       "type": "object",
       "title": "Database column configuration.",
+      "description": "The \u0060Column\u0060 configuration enables the inferred database column to be overridden; it is specified within the \u0060Table\u0060 \u0060columns\u0060 collection.",
       "properties": {
         "name": {
           "type": "string",

@@ -6,10 +6,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="SqlServerOutboxTest.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
     <None Remove="Resources\SqlServerInspect.md" />
   </ItemGroup>
 

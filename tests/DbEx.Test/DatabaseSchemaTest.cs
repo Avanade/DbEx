@@ -21,6 +21,17 @@ namespace DbEx.Test
     public class DatabaseSchemaTest
     {
         [Test]
+        public void SchemaConfig_ConvertsIdentifiersAccordingToProvider()
+        {
+            using var sqlServer = new SqlServerMigration(new MigrationArgs(MigrationCommand.CodeGen, "Data Source=.;Initial Catalog=DbEx.Test.NotUsed"));
+            using var postgres = new PostgresMigration(new MigrationArgs(MigrationCommand.CodeGen, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
+
+            Assert.AreEqual("CRMOrders", sqlServer.SchemaConfig.ToDatabaseIdentifier("CRMOrders"));
+            Assert.AreEqual("sales_orders", postgres.SchemaConfig.ToDatabaseIdentifier("SalesOrders"));
+            Assert.AreEqual("crm_orders", postgres.SchemaConfig.ToDatabaseIdentifier("CRMOrders"));
+        }
+
+        [Test]
         public async Task SqlServerSelectSchema()
         {
             var cs = UnitTest.GetConfig("DbEx_").GetConnectionString("ConsoleDb");

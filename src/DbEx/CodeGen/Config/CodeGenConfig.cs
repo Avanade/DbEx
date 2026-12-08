@@ -3,10 +3,9 @@
 /// <summary>
 /// Provides the root code-generation configuration.
 /// </summary>
-[CodeGenClass("CodeGeneration", Title = "Database-driven by-convention code-generation.")]
+[CodeGenClass("CodeGeneration", Title = "Database-driven by-convention code-generation.", Description = "The `CodeGeneration` configuration is the root of the YAML file that drives the database-driven by-convention code-generation.")]
 [CodeGenCategory("Primary", Title = "Provides the _primary_ configuration.")]
 [CodeGenCategory("Entity Framework", Title = "Provides the configuration for the Entity Framework (EF) capabilities.")]
-[CodeGenCategory("Outbox", Title = "Provides the configuration for the transactional-outbox capabilities.")]
 [CodeGenCategory("Paths", Title = "Provides the configuration for the paths used in code generation.")]
 [CodeGenCategory("By-Convention", Title = "Provides the by-convention column-naming configuration.")]
 [CodeGenCategory("Collections", Title = "Provides the collections configuration.")]
@@ -131,31 +130,6 @@ public class CodeGenConfig : ConfigRootBase<CodeGenConfig>, IByConventionColumnN
 
     #endregion
 
-    #region Outbox
-
-    /// <summary>
-    /// Indicates whether to generate the transactional-outbox database capabilities.
-    /// </summary>
-    [JsonPropertyName("outbox")]
-    [CodeGenProperty("Outbox", Title = "Indicates whether to generate the transactional-outbox database capabilities.", Description = "Defaults to `false`.")]
-    public bool? Outbox { get; set; }
-
-    /// <summary>
-    /// Gets or sets the database schema name used for outbox tables and related objects.
-    /// </summary>
-    [JsonPropertyName("outboxSchema")]
-    [CodeGenProperty("Outbox", Title = "The database schema name for the outbox tables and related objects.", Description = "Defaults to `{schema}`.")]
-    public string? OutboxSchema { get; set; }
-
-    /// <summary>
-    /// Gets or sets the database table base name for the outbox tables and related objects.
-    /// </summary>
-    [JsonPropertyName("outboxName")]
-    [CodeGenProperty("Outbox", Title = "The database table base name for the outbox tables and related objects.", Description = "Defaults to `Outbox`.")]
-    public string? OutboxName { get; set; }
-
-    #endregion
-
     #region Collections
 
     /// <summary>
@@ -214,21 +188,17 @@ public class CodeGenConfig : ConfigRootBase<CodeGenConfig>, IByConventionColumnN
 
         // Default the domain name from the file path (2nd to last part) if not explicitly set.
         Domain = DefaultWhereNull(Domain, () => parts.Length >= 2 ? parts[^2] : null) ?? throw new CodeGenException(this, nameof(Domain), $"Could not be defaulted from the file path; please explicitly set the property in the configuration.");
-        Schema = DefaultWhereNull(Schema, () => Migrator.SchemaConfig.SupportsSchema ? Domain : null);
+        Schema = DefaultWhereNull(Schema, () => Migrator.SchemaConfig.SupportsSchema ? Migrator.SchemaConfig.ToDatabaseIdentifier(Domain!) : null);
         EfModel = DefaultWhereNull(EfModel, () => "Yes");
 
         // Default the by-convention properties.
-        ColumnNameIsDeleted = DefaultWhereNull(ColumnNameIsDeleted, () => Migrator.SchemaConfig.IsDeletedColumnName ?? "IsDeleted");
-        ColumnNameTenantId = DefaultWhereNull(ColumnNameTenantId, () => Migrator.SchemaConfig.TenantIdColumnName ?? "TenantId");
-        ColumnNameRowVersion = DefaultWhereNull(ColumnNameRowVersion, () => Migrator.SchemaConfig.RowVersionColumnName ?? "RowVersion");
-        ColumnNameCreatedBy = DefaultWhereNull(ColumnNameCreatedBy, () => Migrator.SchemaConfig.CreatedByColumnName ?? "CreatedBy");
-        ColumnNameCreatedOn = DefaultWhereNull(ColumnNameCreatedOn, () => Migrator.SchemaConfig.CreatedOnColumnName ?? "CreatedOn");
-        ColumnNameUpdatedBy = DefaultWhereNull(ColumnNameUpdatedBy, () => Migrator.SchemaConfig.UpdatedByColumnName ?? "UpdatedBy");
-        ColumnNameUpdatedOn = DefaultWhereNull(ColumnNameUpdatedOn, () => Migrator.SchemaConfig.UpdatedOnColumnName ?? "UpdatedOn");
-
-        // Default the outbox properties.
-        OutboxSchema = DefaultWhereNull(OutboxSchema, () => Schema);
-        OutboxName = DefaultWhereNull(OutboxName, () => "Outbox");
+        ColumnNameIsDeleted = DefaultWhereNull(ColumnNameIsDeleted, () => Migrator.Args.IsDeletedColumnName ?? Migrator.SchemaConfig.IsDeletedColumnName);
+        ColumnNameTenantId = DefaultWhereNull(ColumnNameTenantId, () => Migrator.Args.TenantIdColumnName ?? Migrator.SchemaConfig.TenantIdColumnName);
+        ColumnNameRowVersion = DefaultWhereNull(ColumnNameRowVersion, () => Migrator.Args.RowVersionColumnName ?? Migrator.SchemaConfig.RowVersionColumnName);
+        ColumnNameCreatedBy = DefaultWhereNull(ColumnNameCreatedBy, () => Migrator.Args.CreatedByColumnName ?? Migrator.SchemaConfig.CreatedByColumnName);
+        ColumnNameCreatedOn = DefaultWhereNull(ColumnNameCreatedOn, () => Migrator.Args.CreatedOnColumnName ?? Migrator.SchemaConfig.CreatedOnColumnName);
+        ColumnNameUpdatedBy = DefaultWhereNull(ColumnNameUpdatedBy, () => Migrator.Args.UpdatedByColumnName ?? Migrator.SchemaConfig.UpdatedByColumnName);
+        ColumnNameUpdatedOn = DefaultWhereNull(ColumnNameUpdatedOn, () => Migrator.Args.UpdatedOnColumnName ?? Migrator.SchemaConfig.UpdatedOnColumnName);
 
         // Load the database tables and columns configuration.
         await LoadDbTablesConfigAsync().ConfigureAwait(false);
