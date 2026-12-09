@@ -136,6 +136,8 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT ';' AS x\nGO\nCREATE OR REPLACE VIEW v2 AS SELECT 1", false)]
     [TestCase("DO $$ BEGIN CREATE OR REPLACE VIEW public.v AS SELECT 1 AS x; DELETE FROM public.t; END $$;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 1 AS begin; UPDATE public.counter SET n = n + 1; END;", false)]
+    [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 'a\\'b' AS x; UPDATE public.counter SET n=n+1; -- '", false)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
@@ -180,6 +182,9 @@ public class SqlScriptParserTest
     [TestCase("CREATE PROCEDURE `p`() BEGIN SELECT 1; END; DROP TABLE t;", false)]
     [TestCase("CREATE PROCEDURE `p`() BEGIN SELECT 1; END /*!50000 ; DROP TABLE t */", false)]
     [TestCase(@"CREATE VIEW v AS SELECT 'a\' AS x; UPDATE counter SET n = n + 1; -- '", false)]
+    [TestCase("create procedure p() begin select 1; end;", true)]
+    [TestCase("CREATE FUNCTION public.begin() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; UPDATE public.counter SET n=n+1; END;", false)]
+    [TestCase("CREATE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
     public void MySql_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new MySqlMigration(new MigrationArgs(MigrationCommand.Schema, "Server=localhost;Database=DbEx.Test.NotUsed;Uid=test;Pwd=test"));

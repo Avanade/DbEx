@@ -584,8 +584,13 @@ public abstract class DatabaseMigrationBase : IDisposable
                 && !file.Name.EndsWith($".{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase))
             .Where(file =>
             {
-                var relativePath = Path.GetRelativePath(migrationsDirectory.FullName, file.FullName).Replace('\\', '.').Replace('/', '.');
-                var resourceSuffix = $".{migrationsNamespace}.{relativePath}";
+                var relativePath = Path.GetRelativePath(migrationsDirectory.FullName, file.FullName);
+                var relativeDirectory = Path.GetDirectoryName(relativePath);
+                var normalizedDirectory = string.IsNullOrEmpty(relativeDirectory)
+                    ? string.Empty
+                    : string.Join('.', relativeDirectory.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)
+                        .Select(segment => segment.Replace(' ', '_').Replace('-', '_'))) + ".";
+                var resourceSuffix = $".{migrationsNamespace}.{normalizedDirectory}{Path.GetFileName(relativePath)}";
                 return !embeddedNames.Any(name => name.EndsWith(resourceSuffix, StringComparison.InvariantCultureIgnoreCase));
             })
             .ToList();

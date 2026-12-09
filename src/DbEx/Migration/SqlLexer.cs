@@ -168,7 +168,8 @@ public abstract class SqlLexer
                         : 1;
         var isRoutineDefinition = tokens.Count > firstStatementToken
             && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
-            && tokens[firstStatementToken] is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
+            && tokens[firstStatementToken].ToUpperInvariant() is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
+        var routineHeaderEnded = false;
         var parens = 0;
         var blocks = 0;
         var terminated = false;
@@ -182,14 +183,17 @@ public abstract class SqlLexer
             switch (t.ToUpperInvariant())
             {
                 case "(": parens++; break;
-                case ")": if (--parens < 0) return false; break;
+                case ")":
+                    if (--parens < 0) return false;
+                    if (isRoutineDefinition && parens == 0)
+                        routineHeaderEnded = true;
+                    break;
                 case "BEGIN":
-                    if (!isRoutineDefinition) return false;
+                    if (!isRoutineDefinition || !routineHeaderEnded) return false;
                     blocks++;
                     break;
                 case "CASE": blocks++; break;
                 case "END":
-                    if (!isRoutineDefinition) return false;
                     var next = i + 1 < tokens.Count ? tokens[i + 1] : null;
                     if (next is not null && IsConstructTerminator(next))
                         i++;
@@ -210,6 +214,9 @@ public abstract class SqlLexer
 
                     break;
             }
+
+            if (isRoutineDefinition && string.Equals(t, "AS", StringComparison.OrdinalIgnoreCase))
+                routineHeaderEnded = true;
         }
 
         return parens == 0 && blocks == 0;

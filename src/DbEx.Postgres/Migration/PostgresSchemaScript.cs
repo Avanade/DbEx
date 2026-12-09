@@ -62,6 +62,9 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
         if (batches.Count != 1)
             return false;
 
+        if (batches[0].Contains('\\'))
+            return false;
+
         var tokens = PostgresSqlLexer.Default.Lex(batches[0]);
         return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && PostgresSqlLexer.Default.IsSingleStatement(tokens);
     }
