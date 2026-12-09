@@ -194,7 +194,7 @@ public abstract class SqlLexer
                     blocks++;
                     break;
                 case "CASE":
-                    if (i > 0 && string.Equals(tokens[i - 1], "AS", StringComparison.OrdinalIgnoreCase))
+                    if (i > 0 && (string.Equals(tokens[i - 1], "AS", StringComparison.OrdinalIgnoreCase) || tokens[i - 1] == "."))
                         return false;
                     blocks++;
                     break;
