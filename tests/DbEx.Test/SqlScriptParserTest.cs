@@ -219,6 +219,8 @@ public class SqlScriptParserTest
     [TestCase("CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW FOLLOWS begin BEGIN SET NEW.x = 1; END; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
     [TestCase("CREATE DEFINER=`root`@`localhost` PROCEDURE p() proc: BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND, SQLSTATE VALUE '23000' BEGIN END; WHILE 1 DO BEGIN LEAVE proc; END; END WHILE; END proc", true)]
     [TestCase("CREATE PROCEDURE p() BEGIN SELECT 1; END INSERT INTO t VALUES (1)", false)]
+    [TestCase("CREATE EVENT e ON SCHEDULE AT CURRENT_TIMESTAMP DO INSERT INTO t VALUES (1);", false)]
+    [TestCase("CREATE DEFINER=`user`@`host` EVENT e ON SCHEDULE AT CURRENT_TIMESTAMP DO INSERT INTO t VALUES (1);", false)]
     [TestCase("CREATE VIEW v AS SELECT 1 # x\0; UPDATE t SET n = n + 1; -- y", false)]
     public void MySql_IsDefinitionOnly(string sql, bool expected)
     {

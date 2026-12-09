@@ -53,7 +53,16 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
             return false;
 
         var tokens = MySqlSqlLexer.Default.Lex(batches[0]);
-        return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && MySqlSqlLexer.Default.IsSingleStatement(tokens);
+        if (tokens is not { Count: > 1 } || !string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var typeStart = string.Equals(tokens[1], "DEFINER", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+        var typeEnd = Math.Min(tokens.Count, typeStart + 7);
+        for (int i = typeStart; i < typeEnd; i++)
+            if (string.Equals(tokens[i], "EVENT", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+        return MySqlSqlLexer.Default.IsSingleStatement(tokens);
     }
 
     /// <summary>
