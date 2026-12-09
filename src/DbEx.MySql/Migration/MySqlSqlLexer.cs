@@ -27,4 +27,10 @@ public class MySqlSqlLexer : SqlLexer
         consumePrefix = false;
         return quote != '`';
     }
+
+    /// <summary>
+    /// Accepts the MySQL routine body opener after optional routine characteristics.
+    /// </summary>
+    protected override bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
+        => !bodyStarted || base.IsRoutineBlockOpener(tokens, index, bodyStarted);
 }

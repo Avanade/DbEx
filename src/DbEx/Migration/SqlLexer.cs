@@ -193,7 +193,11 @@ public abstract class SqlLexer
                     if (!isRoutineDefinition || !routineHeaderEnded || !IsRoutineBlockOpener(tokens, i, routineBodyStarted)) return false;
                     blocks++;
                     break;
-                case "CASE": blocks++; break;
+                case "CASE":
+                    if (i > 0 && string.Equals(tokens[i - 1], "AS", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    blocks++;
+                    break;
                 case "END":
                     var next = i + 1 < tokens.Count ? tokens[i + 1] : null;
                     if (next is not null && IsConstructTerminator(next))
@@ -297,7 +301,7 @@ public abstract class SqlLexer
     /// <summary>
     /// Checks whether a BEGIN token can introduce a routine block rather than being an identifier.
     /// </summary>
-    private static bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
+    protected virtual bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
     {
         if (!bodyStarted && index + 1 < tokens.Count && string.Equals(tokens[index + 1], "ATOMIC", StringComparison.OrdinalIgnoreCase))
             return true;
