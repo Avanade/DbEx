@@ -170,6 +170,7 @@ public abstract class SqlLexer
             && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
             && tokens[firstStatementToken].ToUpperInvariant() is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
         var routineHeaderEnded = false;
+        var routineBodyStarted = false;
         var parens = 0;
         var blocks = 0;
         var terminated = false;
@@ -189,7 +190,7 @@ public abstract class SqlLexer
                         routineHeaderEnded = true;
                     break;
                 case "BEGIN":
-                    if (!isRoutineDefinition || !routineHeaderEnded) return false;
+                    if (!isRoutineDefinition || !routineHeaderEnded || !IsRoutineBlockOpener(tokens, i, routineBodyStarted)) return false;
                     blocks++;
                     break;
                 case "CASE": blocks++; break;
@@ -217,6 +218,9 @@ public abstract class SqlLexer
 
             if (isRoutineDefinition && string.Equals(t, "AS", StringComparison.OrdinalIgnoreCase))
                 routineHeaderEnded = true;
+
+            if (isRoutineDefinition && IsRoutineBodyStatement(t))
+                routineBodyStarted = true;
         }
 
         return parens == 0 && blocks == 0;
@@ -289,4 +293,28 @@ public abstract class SqlLexer
     /// <param name="token">The token following the <c>END</c>.</param>
     /// <returns><c>true</c> where a construct terminator; otherwise, <c>false</c>.</returns>
     protected virtual bool IsConstructTerminator(string token) => token.ToUpperInvariant() is "IF" or "LOOP" or "WHILE" or "REPEAT";
+
+    /// <summary>
+    /// Checks whether a BEGIN token can introduce a routine block rather than being an identifier.
+    /// </summary>
+    private static bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
+    {
+        if (!bodyStarted && index + 1 < tokens.Count && string.Equals(tokens[index + 1], "ATOMIC", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var previous = index > 0 ? tokens[index - 1].ToUpperInvariant() : string.Empty;
+        return previous switch
+        {
+            ")" or "$$" or "ATOMIC" => !bodyStarted,
+            "AS" => !bodyStarted,
+            "THEN" or "ELSE" or "DO" or "END" or ";" => bodyStarted,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Identifies tokens that confirm a routine body has begun.
+    /// </summary>
+    private static bool IsRoutineBodyStatement(string token)
+        => token.ToUpperInvariant() is "SELECT" or "RETURN" or "DECLARE" or "EXEC" or "EXECUTE" or "INSERT" or "UPDATE" or "DELETE" or "WITH" or "IF" or "WHILE" or "LOOP" or "PERFORM" or "RAISE";
 }

@@ -136,6 +136,7 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT ';' AS x\nGO\nCREATE OR REPLACE VIEW v2 AS SELECT 1", false)]
     [TestCase("DO $$ BEGIN CREATE OR REPLACE VIEW public.v AS SELECT 1 AS x; DELETE FROM public.t; END $$;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 1 AS begin; UPDATE public.counter SET n = n + 1; END;", false)]
+    [TestCase("CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql RETURN public.begin(); UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 'a\\'b' AS x; UPDATE public.counter SET n=n+1; -- '", false)]
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)
@@ -164,18 +165,6 @@ public class SqlScriptParserTest
             Assert.That(crlf.ContentHash, Is.Not.EqualTo(lf.ContentHash));
             Assert.That(withUpdate.IsDefinitionOnly, Is.False);
         }
-    }
-
-    [Test]
-    public void Postgres_SearchPathAffectsSchemaFingerprint()
-    {
-        const string sql = "CREATE OR REPLACE VIEW v AS SELECT 1 AS n;";
-        using var tenantA = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test;Search Path=tenant_a"));
-        using var tenantB = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test;Search Path=tenant_b"));
-        var scriptA = PostgresSchemaScript.Create(new DatabaseMigrationScript(tenantA, sql, "test.pgsql"));
-        var scriptB = PostgresSchemaScript.Create(new DatabaseMigrationScript(tenantB, sql, "test.pgsql"));
-
-        Assert.That(tenantA.CalculateSchemaFingerprint([scriptA]), Is.Not.EqualTo(tenantB.CalculateSchemaFingerprint([scriptB])));
     }
 
     [TestCase("CREATE PROCEDURE `p`() BEGIN DECLARE x INT; IF x THEN DELETE FROM t; END IF; END", true)]

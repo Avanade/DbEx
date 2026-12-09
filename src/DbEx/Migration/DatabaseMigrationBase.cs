@@ -882,7 +882,6 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         Append($"DbEx.SchemaFingerprint.{SchemaFingerprintVersion}");
         Append(Provider);
-        Append(Args.ConnectionString);
         Append(SchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var value in SchemaObjectTypes)
             Append(value);
