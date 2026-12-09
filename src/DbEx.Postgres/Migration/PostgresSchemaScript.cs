@@ -62,8 +62,15 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
         if (batches.Count != 1)
             return false;
 
-        if (batches[0].Contains('\\'))
+        if (batches[0].Contains('\\') || batches[0].Contains('\0'))
             return false;
+
+        // Npgsql's client-side statement splitter only treats U+0080-U+00FF as identifier characters; a '$' following a higher character may therefore start a dollar-quote for Npgsql but not for the lexer (or server).
+        for (var i = 1; i < batches[0].Length; i++)
+        {
+            if (batches[0][i] == '$' && batches[0][i - 1] > '\u00FF')
+                return false;
+        }
 
         var tokens = PostgresSqlLexer.Default.Lex(batches[0]);
         return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && PostgresSqlLexer.Default.IsSingleStatement(tokens);

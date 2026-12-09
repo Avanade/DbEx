@@ -1,4 +1,4 @@
-﻿namespace DbEx.MySql.Migration;
+namespace DbEx.MySql.Migration;
 
 /// <summary>
 /// Provides the MySQL database schema script functionality.
@@ -44,7 +44,12 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
         if (batches.Count != 1)
             return false;
 
-        if (batches[0].Contains('\\'))
+        // A NUL terminates a MySQL comment server-side; reject rather than lex differently.
+        if (batches[0].Contains('\\') || batches[0].Contains('\0'))
+            return false;
+
+        // Non-SQL stored program languages (e.g. JavaScript) use quoting that is not lexed.
+        if (System.Text.RegularExpressions.Regex.IsMatch(batches[0], @"\bLANGUAGE\s+(?!SQL\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             return false;
 
         var tokens = MySqlSqlLexer.Default.Lex(batches[0]);

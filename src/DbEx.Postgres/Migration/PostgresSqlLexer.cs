@@ -18,11 +18,12 @@ public class PostgresSqlLexer : SqlLexer
     {
         token = null;
         var next = index + 1 < sql.Length ? sql[index + 1] : '\0';
-        if (sql[index] != '$' || !(next == '$' || char.IsLetter(next) || next == '_'))
+        // Tag characters are consistent with the PostgreSQL scanner: [A-Za-z\200-\377_] then [A-Za-z\200-\377_0-9].
+        if (sql[index] != '$' || !(next == '$' || char.IsAsciiLetter(next) || next == '_' || next >= '\u0080'))
             return SpecialLiteralResult.None;
 
         var end = index + 1;
-        while (end < sql.Length && (char.IsLetterOrDigit(sql[end]) || sql[end] == '_'))
+        while (end < sql.Length && (char.IsAsciiLetterOrDigit(sql[end]) || sql[end] == '_' || sql[end] >= '\u0080'))
             end++;
 
         if (end >= sql.Length || sql[end] != '$')
@@ -44,4 +45,9 @@ public class PostgresSqlLexer : SqlLexer
         consumePrefix = quote == '\'' && prefix is "E" or "e";
         return consumePrefix || base.UsesBackslashEscapes(quote, prefix, out _);
     }
+
+    /// <summary>
+    /// Procedural (PL/pgSQL) bodies are dollar-quoted (and therefore a single placeholder token); an unquoted multi-statement <c>BEGIN ATOMIC</c> body is therefore (conservatively) not considered a single statement.
+    /// </summary>
+    protected override bool HasUnquotedRoutineBodies => false;
 }

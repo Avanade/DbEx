@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 
 using DbEx.Migration;
 using DbEx.MySql.Migration;
@@ -142,6 +142,21 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT CASE WHEN true THEN 1 ELSE 0 END if; UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 'a\\'b' AS x; UPDATE public.counter SET n=n+1; -- '", false)]
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
+    [TestCase("CREATE OR REPLACE FUNCTION public.f(if boolean) RETURNS int LANGUAGE sql RETURN (SELECT CASE WHEN true THEN 1 ELSE 0 END if); UPDATE public.counter SET n=n+1; END;", false)]
+    [TestCase("CREATE OR REPLACE FUNCTION public.f(loop int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT loop; END; UPDATE public.counter SET n=n+1; END loop;", false)]
+    [TestCase("CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN true THEN 1 ELSE 0 END; END;", false)]
+    [TestCase("CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql RETURN (SELECT CASE WHEN true THEN 1 ELSE 0 END);", true)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT 1 AS \u20AC$$; UPDATE t SET n = n + 1; -- \u20AC$$", false)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT $\u20AC$ ( $\u20AC$ AS x; UPDATE t SET n = n + 1; SELECT $\u20AC$ ) $\u20AC$ AS y;", false)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT 1 AS x\u00A0case; UPDATE t SET n = n + 1; SELECT 1 AS y\u00A0end;", false)]
+    [TestCase("CREATE OPERATOR === (FUNCTION = int4eq, LEFTARG = int, RIGHTARG = int, case); UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE AGGREGATE a (int) (SFUNC = int4pl, STYPE = int, case = 1); UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE FOREIGN DATA WRAPPER w OPTIONS (case 'x'); UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN true THEN 1 ELSE begin END FROM t; END; UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE FUNCTION f() RETURNS int LANGUAGE sql RETURN (SELECT CASE WHEN true THEN 1 ELSE begin END FROM t); UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT a::begin FROM t; END; UPDATE t SET n = n + 1; END;", false)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT 1 AS \u0436$a$ -- $a$; UPDATE t SET n = n + 1\n", false)]
+    [TestCase("CREATE OR REPLACE VIEW v AS SELECT 1 AS \u00E9$$;", true)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
@@ -179,6 +194,32 @@ public class SqlScriptParserTest
     [TestCase("CREATE PROCEDURE p() SQL SECURITY INVOKER BEGIN SELECT 1; END;", true)]
     [TestCase("CREATE FUNCTION public.begin() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN IF (1 = 1) THEN SELECT 1; END IF; END;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN SELECT IF(1 = 1, 'a', 'b'), REPEAT('x', 2); END;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN lbl: LOOP LEAVE lbl; END LOOP lbl; inner_blk: BEGIN SELECT 1; END inner_blk; REPEAT SET @x = 1; UNTIL 1 END REPEAT; END;", true)]
+    [TestCase("CREATE PROCEDURE p(IN x INT) BEGIN CASE x WHEN 1 THEN IF x THEN SELECT 1; END IF; ELSE SELECT 2; END CASE; END;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN IF 1 THEN SELECT 1; END; UPDATE counter SET n = n + 1; END IF;", false)]
+    [TestCase("CREATE PROCEDURE p() BEGIN SELECT 1; END IF; UPDATE counter SET n = n + 1; END;", false)]
+    [TestCase("CREATE VIEW v AS SELECT 1 AS x\u00A0CASE; UPDATE t SET n = n + 1; SELECT 1 AS y\u00A0END;", false)]
+    [TestCase("CREATE PROCEDURE p() BEGIN SELECT CASE WHEN a THEN 1 ELSE begin END FROM t; END; UPDATE t SET n = n + 1; SELECT 1 AS end;", false)]
+    [TestCase("CREATE PROCEDURE p() CALL begin(); UPDATE t SET n = n + 1; CALL end();", false)]
+    [TestCase("CREATE PROCEDURE p() CALL x(begin); UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE PROCEDURE p() SET @begin = 1; UPDATE t SET n = n + 1; SET @end = 1;", false)]
+    [TestCase("CREATE PROCEDURE p() SELECT * FROM data begin; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE VIEW v AS SELECT 1 AS x --\u0001 CASE\n; UPDATE t SET n = n + 1; --\u0001 END\n", false)]
+    [TestCase("CREATE VIEW v AS SELECT 1 AS x --\u00A0; UPDATE t SET n = n + 1;", false)]
+    [TestCase("CREATE VIEW v AS SELECT 1 AS x /*M! ; UPDATE t SET n = n + 1 */;", false)]
+    [TestCase("CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.created = NOW(); END;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END; START TRANSACTION; COMMIT; END;", true)]
+    [TestCase("CREATE FUNCTION f(x INT) RETURNS VARCHAR(10) CHARSET utf8mb4 COMMENT 'c' DETERMINISTIC READS SQL DATA BEGIN RETURN CASE WHEN x THEN REPEAT('-', 3) ELSE IF(x, 'a', 'b') END; END;", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN DECLARE `begin` INT DEFAULT 1; DO begin; END; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE PROCEDURE p() BEGIN DECLARE x INT; DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET x = begin; END; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SELECT begin FROM t; END; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT AS $$ return 1 // '\n$$; UPDATE t SET n = n + 1; -- '", false)]
+    [TestCase("CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW FOLLOWS begin BEGIN SET NEW.x = 1; END; UPDATE t SET n = n + 1; SELECT 1 end;", false)]
+    [TestCase("CREATE DEFINER=`root`@`localhost` PROCEDURE p() proc: BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND, SQLSTATE VALUE '23000' BEGIN END; WHILE 1 DO BEGIN LEAVE proc; END; END WHILE; END proc", true)]
+    [TestCase("CREATE PROCEDURE p() BEGIN SELECT 1; END INSERT INTO t VALUES (1)", false)]
+    [TestCase("CREATE VIEW v AS SELECT 1 # x\0; UPDATE t SET n = n + 1; -- y", false)]
     public void MySql_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new MySqlMigration(new MigrationArgs(MigrationCommand.Schema, "Server=localhost;Database=DbEx.Test.NotUsed;Uid=test;Pwd=test"));

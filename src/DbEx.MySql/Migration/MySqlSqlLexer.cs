@@ -13,10 +13,16 @@ public class MySqlSqlLexer : SqlLexer
 
     /// <inheritdoc/>
     protected override bool IsLineCommentStart(string sql, int index)
-        => sql[index] == '#' || (base.IsLineCommentStart(sql, index) && (index + 2 >= sql.Length || char.IsWhiteSpace(sql[index + 2])));
+        => sql[index] == '#' || (base.IsLineCommentStart(sql, index) && (index + 2 >= sql.Length || sql[index + 2] <= ' ' || sql[index + 2] == '\u007f'));
 
     /// <inheritdoc/>
-    protected override bool CanLexBlockComment(string sql, int index) => index + 2 >= sql.Length || sql[index + 2] != '!';
+    /// <remarks>Also excludes MariaDB executable comments (<c>/*M!</c>).</remarks>
+    protected override bool CanLexBlockComment(string sql, int index)
+        => !(index + 2 < sql.Length && (sql[index + 2] == '!' || (sql[index + 2] == 'M' && index + 3 < sql.Length && sql[index + 3] == '!')));
+
+    /// <inheritdoc/>
+    /// <remarks>Also includes <c>@</c> (user and system variables).</remarks>
+    protected override bool IsWordChar(char c) => c == '@' || base.IsWordChar(c);
 
     /// <inheritdoc/>
     protected override bool IsQuote(char c) => c == '`' || base.IsQuote(c);
@@ -27,10 +33,4 @@ public class MySqlSqlLexer : SqlLexer
         consumePrefix = false;
         return quote != '`';
     }
-
-    /// <summary>
-    /// Accepts the MySQL routine body opener after optional routine characteristics.
-    /// </summary>
-    protected override bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
-        => !bodyStarted || base.IsRoutineBlockOpener(tokens, index, bodyStarted);
 }

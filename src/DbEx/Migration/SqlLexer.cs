@@ -152,92 +152,124 @@ public abstract class SqlLexer
     /// </summary>
     /// <param name="tokens">The tokens (see <see cref="Lex(string)"/>).</param>
     /// <returns><c>true</c> where a single statement; otherwise, <c>false</c>.</returns>
-    /// <remarks>Parentheses and <c>BEGIN</c>/<c>CASE</c> ... <c>END</c> blocks are tracked so that a <c>;</c> within a routine body is not treated as top-level; an <c>END</c> followed by a construct terminator
-    /// (see <see cref="IsConstructTerminator(string)"/>) closes a construct that did not open a block. Any imbalance results in <c>false</c>.</remarks>
+    /// <remarks>This is intentionally conservative (fails closed): any ambiguity results in <c>false</c>.
+    /// <para>Where <see cref="HasUnquotedRoutineBodies"/> is <c>false</c> any <c>;</c> other than a final terminator results in <c>false</c>.</para>
+    /// <para>Otherwise, parentheses and <c>BEGIN</c>/<c>CASE</c>/control-construct ... <c>END</c> blocks of a routine definition are tracked as a typed stack so that a <c>;</c> within the routine body is not treated as top-level;
+    /// a qualified <c>END</c> (e.g. <c>END IF</c>; see <see cref="IsConstructTerminator(string)"/>) must close the same construct. The routine body <c>BEGIN</c> is only accepted where preceded solely by the routine header,
+    /// return type and characteristics; nested blocks and control constructs are only accepted at a statement boundary (and never within a <c>CASE</c> expression).</para></remarks>
     public bool IsSingleStatement(IReadOnlyList<string> tokens)
     {
         tokens.ThrowIfNull(nameof(tokens));
-        var firstStatementToken = tokens.Count > 2 && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(tokens[1], "OR", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(tokens[2], "REPLACE", StringComparison.OrdinalIgnoreCase)
-                ? 3
-                : tokens.Count > 2 && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(tokens[1], "OR", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(tokens[2], "ALTER", StringComparison.OrdinalIgnoreCase)
-                        ? 3
-                        : 1;
-        var isRoutineDefinition = tokens.Count > firstStatementToken
-            && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
-            && tokens[firstStatementToken].ToUpperInvariant() is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
-        var routineHeaderEnded = false;
-        var routineBodyStarted = false;
         var parens = 0;
-        var blocks = 0;
+        if (!HasUnquotedRoutineBodies)
+        {
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i] == "(") parens++;
+                else if (tokens[i] == ")" && --parens < 0) return false;
+                else if (tokens[i] == ";" && i != tokens.Count - 1) return false;
+            }
+
+            return parens == 0;
+        }
+
+        var firstStatementToken = tokens.Count > 2 && IsToken(tokens, 0, "CREATE") && IsToken(tokens, 1, "OR") && (IsToken(tokens, 2, "REPLACE") || IsToken(tokens, 2, "ALTER")) ? 3 : SkipDefiner(tokens, 1);
+        var isRoutineDefinition = tokens.Count > firstStatementToken && IsToken(tokens, 0, "CREATE")
+            && tokens[firstStatementToken].ToUpperInvariant() is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
+        var headerEnd = -1;
+        var blocks = new Stack<string>();
         var terminated = false;
-        var routineControlBlocks = new Stack<string>();
 
         for (int i = 0; i < tokens.Count; i++)
         {
-            var t = tokens[i];
             if (terminated)
                 return false;
 
-            switch (t.ToUpperInvariant())
+            var upper = tokens[i].ToUpperInvariant();
+            var inCaseExpression = blocks.Count > 0 && blocks.Peek() == CaseExpression;
+            switch (upper)
             {
                 case "(": parens++; break;
                 case ")":
                     if (--parens < 0) return false;
-                    if (isRoutineDefinition && parens == 0)
-                        routineHeaderEnded = true;
+                    if (isRoutineDefinition && parens == 0 && headerEnd < 0)
+                        headerEnd = i;
+
                     break;
+
+                case "ROW":
+                    if (isRoutineDefinition && headerEnd < 0 && IsToken(tokens, i - 1, "EACH") && IsToken(tokens, i - 2, "FOR"))
+                        headerEnd = i;
+
+                    break;
+
                 case "BEGIN":
-                    if (!isRoutineDefinition || !routineHeaderEnded || !IsRoutineBlockOpener(tokens, i, routineBodyStarted)) return false;
-                    blocks++;
-                    break;
-                case "CASE":
-                    if (i > 0 && (string.Equals(tokens[i - 1], "AS", StringComparison.OrdinalIgnoreCase) || tokens[i - 1] == "."))
+                    if (!isRoutineDefinition || headerEnd < 0 || inCaseExpression || IsIdentifierPosition(tokens, i) || IsToken(tokens, i + 1, "(") || IsToken(tokens, i - 1, "FOLLOWS") || IsToken(tokens, i - 1, "PRECEDES"))
                         return false;
-                    blocks++;
+
+                    if (blocks.Count == 0 ? !IsRoutineBodyOpener(tokens, headerEnd, i) : !(IsStatementBoundary(tokens, i) || IsHandlerStatement(tokens, i)))
+                        return false;
+
+                    blocks.Push(upper);
                     break;
+
+                case "CASE":
+                    if (IsIdentifierPosition(tokens, i))
+                        return false;
+
+                    blocks.Push(isRoutineDefinition && blocks.Count > 0 && !inCaseExpression && IsStatementBoundary(tokens, i) ? upper : CaseExpression);
+                    break;
+
                 case "END":
-                    var next = i + 1 < tokens.Count ? tokens[i + 1] : null;
-                    if (isRoutineDefinition && next is not null && IsConstructTerminator(next)
-                        && routineControlBlocks.Count > 0
-                        && string.Equals(routineControlBlocks.Peek(), next, StringComparison.OrdinalIgnoreCase))
+                    if (blocks.Count == 0 || IsIdentifierPosition(tokens, i))
+                        return false;
+
+                    var open = blocks.Pop();
+                    var next = i + 1 < tokens.Count ? tokens[i + 1].ToUpperInvariant() : null;
+                    if (next is not null && (next == "CASE" || IsConstructTerminator(next)))
                     {
-                        routineControlBlocks.Pop();
+                        // A qualified END (e.g. END IF, END CASE) must close the same construct.
+                        if (open != next)
+                            return false;
+
                         i++;
                     }
-                    else
-                    {
-                        if (string.Equals(next, "CASE", StringComparison.OrdinalIgnoreCase))
-                            i++;
+                    else if (open is not ("BEGIN" or CaseExpression))
+                        return false;
 
-                        if (--blocks < 0)
-                            return false;
+                    // The routine body END may only be followed by an optional label and an optional terminating ';'.
+                    if (open == "BEGIN" && blocks.Count == 0)
+                    {
+                        var j = i + 1;
+                        if (j < tokens.Count && tokens[j] != ";") j++;
+                        if (j < tokens.Count && tokens[j] == ";") j++;
+                        return j == tokens.Count && parens == 0;
                     }
 
                     break;
 
                 case ";":
-                    if (parens == 0 && blocks == 0)
+                    if (parens == 0 && blocks.Count == 0)
                         terminated = true;
 
                     break;
+
+                default:
+                    if (isRoutineDefinition && blocks.Count > 0 && !inCaseExpression && IsStatementBoundary(tokens, i) && IsRoutineControlBlockOpener(tokens, i))
+                        blocks.Push(upper);
+
+                    break;
             }
-
-            if (isRoutineDefinition && string.Equals(t, "AS", StringComparison.OrdinalIgnoreCase))
-                routineHeaderEnded = true;
-
-            if (isRoutineDefinition && IsRoutineBodyStatement(t))
-                routineBodyStarted = true;
-
-            if (isRoutineDefinition && routineBodyStarted && IsRoutineControlBlockOpener(tokens, i))
-                routineControlBlocks.Push(t.ToUpperInvariant());
         }
 
-        return parens == 0 && blocks == 0;
+        return parens == 0 && blocks.Count == 0;
     }
+
+    /// <summary>
+    /// Indicates whether routine bodies can contain unquoted statements (each terminated by a <c>;</c>) requiring block tracking; defaults to <c>true</c>.
+    /// </summary>
+    /// <remarks>Where <c>false</c> (e.g. routine bodies are always quoted), any <c>;</c> other than a final terminator results in <see cref="IsSingleStatement(IReadOnlyList{string})"/> returning <c>false</c>.</remarks>
+    protected virtual bool HasUnquotedRoutineBodies => true;
 
     /// <summary>
     /// Indicates whether a line comment starts at the <paramref name="index"/>; defaults to <c>--</c>.
@@ -294,59 +326,151 @@ public abstract class SqlLexer
     }
 
     /// <summary>
-    /// Indicates whether the <paramref name="c"/> is part of a word; defaults to a letter, digit, <c>_</c> or <c>$</c>.
+    /// Indicates whether the <paramref name="c"/> is part of a word; defaults to an ASCII letter or digit, <c>_</c>, <c>$</c>, or any non-ASCII character (consistent with PostgreSQL and MySQL unquoted identifiers).
     /// </summary>
     /// <param name="c">The character.</param>
     /// <returns><c>true</c> where a word character; otherwise, <c>false</c>.</returns>
-    protected virtual bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '$';
+    protected virtual bool IsWordChar(char c) => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '$' || c >= '\u0080';
 
     /// <summary>
-    /// Indicates whether the <paramref name="token"/> following an <c>END</c> closes a construct that did not open a block; defaults to <c>IF</c>, <c>LOOP</c>, <c>WHILE</c> and <c>REPEAT</c>.
+    /// Indicates whether the <paramref name="token"/> is a procedural control construct (opened at a routine-body statement boundary and closed by <c>END</c> <paramref name="token"/>); defaults to <c>IF</c>, <c>LOOP</c>, <c>WHILE</c> and <c>REPEAT</c>.
     /// </summary>
     /// <param name="token">The token following the <c>END</c>.</param>
     /// <returns><c>true</c> where a construct terminator; otherwise, <c>false</c>.</returns>
     protected virtual bool IsConstructTerminator(string token) => token.ToUpperInvariant() is "IF" or "LOOP" or "WHILE" or "REPEAT";
 
     /// <summary>
-    /// Checks whether a BEGIN token can introduce a routine block rather than being an identifier.
+    /// Gets the internal block type for a <c>CASE</c> expression (as distinct from a <c>CASE</c> statement).
     /// </summary>
-    protected virtual bool IsRoutineBlockOpener(IReadOnlyList<string> tokens, int index, bool bodyStarted)
-    {
-        if (!bodyStarted && index + 1 < tokens.Count && string.Equals(tokens[index + 1], "ATOMIC", StringComparison.OrdinalIgnoreCase))
-            return true;
+    private const string CaseExpression = "CASE()";
 
-        var previous = index > 0 ? tokens[index - 1].ToUpperInvariant() : string.Empty;
-        return previous switch
-        {
-            ")" or "$$" or "ATOMIC" => !bodyStarted,
-            "AS" => !bodyStarted,
-            "THEN" or "ELSE" or "DO" or "END" or ";" => bodyStarted,
-            _ => false
-        };
+    /// <summary>
+    /// Data type, routine characteristic and trigger order words that may appear between the routine header and the routine body <c>BEGIN</c>.
+    /// </summary>
+    private static readonly HashSet<string> _routineBodyPrefixWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "RETURNS", "COMMENT", "LANGUAGE", "SQL", "NOT", "DETERMINISTIC", "CONTAINS", "NO", "READS", "MODIFIES", "DATA", "SECURITY", "DEFINER", "INVOKER",
+        "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "BOOL", "BOOLEAN", "BIT", "DECIMAL", "DEC", "NUMERIC", "FIXED", "FLOAT", "DOUBLE", "PRECISION", "REAL",
+        "DATE", "DATETIME", "TIMESTAMP", "TIME", "YEAR", "CHAR", "VARCHAR", "BINARY", "VARBINARY", "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT",
+        "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "JSON", "UNSIGNED", "SIGNED", "ZEROFILL", "CHARACTER", "SET", "CHARSET", "COLLATE", "FOLLOWS", "PRECEDES",
+        "(", ")", ",", "''", "``", "\"\""
+    };
+
+    /// <summary>
+    /// Checks whether the token at the index is the specified keyword (case-insensitive).
+    /// </summary>
+    private static bool IsToken(IReadOnlyList<string> tokens, int index, string keyword) => index >= 0 && index < tokens.Count && string.Equals(tokens[index], keyword, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Checks whether the keyword at the index is in an identifier position (qualified name part or alias); i.e. it can not be relied upon as a keyword.
+    /// </summary>
+    private static bool IsIdentifierPosition(IReadOnlyList<string> tokens, int index) => index > 0 && (tokens[index - 1] == "." || IsToken(tokens, index - 1, "AS"));
+
+    /// <summary>
+    /// Checks whether the token at the index starts a statement within a routine body; a <c>DO</c> is only a boundary where it is part of a <c>WHILE ... DO</c> (versus a <c>DO</c> statement).
+    /// </summary>
+    private static bool IsStatementBoundary(IReadOnlyList<string> tokens, int index)
+    {
+        if (index <= 0)
+            return false;
+
+        var previous = tokens[index - 1].ToUpperInvariant();
+        return previous == "DO" ? !IsStatementBoundary(tokens, index - 1) : previous is ";" or "BEGIN" or "THEN" or "ELSE" or "LOOP" or "REPEAT" or ":";
     }
 
     /// <summary>
-    /// Identifies tokens that confirm a routine body has begun.
+    /// Skips an optional <c>DEFINER = user</c> clause (e.g. <c>DEFINER=`root`@`localhost`</c> or <c>DEFINER=CURRENT_USER</c>) returning the index of the next token.
     /// </summary>
-    private static bool IsRoutineBodyStatement(string token)
-        => token.ToUpperInvariant() is "SELECT" or "RETURN" or "DECLARE" or "EXEC" or "EXECUTE" or "INSERT" or "UPDATE" or "DELETE" or "WITH" or "IF" or "WHILE" or "LOOP" or "REPEAT" or "PERFORM" or "RAISE";
+    private static int SkipDefiner(IReadOnlyList<string> tokens, int index)
+    {
+        if (!IsToken(tokens, index, "DEFINER") || !IsToken(tokens, index + 1, "="))
+            return index;
+
+        var i = index + 3;
+        if (IsToken(tokens, index + 2, "CURRENT_USER"))
+            return IsToken(tokens, i, "(") && IsToken(tokens, i + 1, ")") ? i + 2 : i;
+
+        return IsToken(tokens, i, "@") ? i + 2 : i;
+    }
 
     /// <summary>
-    /// Identifies a routine control construct that has a matching END terminator.
+    /// Checks whether the BEGIN at the index is the routine body opener; i.e. only the return type, characteristics (or trigger order) appear between the header end and the BEGIN.
     /// </summary>
-    private static bool IsRoutineControlBlockOpener(IReadOnlyList<string> tokens, int index)
+    private static bool IsRoutineBodyOpener(IReadOnlyList<string> tokens, int headerEnd, int index)
     {
-        var token = tokens[index].ToUpperInvariant();
-        if (token == "IF")
-            return index + 1 < tokens.Count && tokens[index + 1] != "(" && HasRoutineControlTerminator(tokens, index, "THEN");
+        // A labelled body (label: BEGIN ... END label).
+        if (index - headerEnd > 2 && tokens[index - 1] == ":")
+            index -= 2;
 
-        if (token == "WHILE")
-            return HasRoutineControlTerminator(tokens, index, "DO", "LOOP");
+        for (var i = headerEnd + 1; i < index; i++)
+        {
+            var t = tokens[i];
+            if (_routineBodyPrefixWords.Contains(t) || t.All(char.IsAsciiDigit))
+                continue;
 
-        if (token is "LOOP" or "REPEAT")
-            return index == 0 || !string.Equals(tokens[index - 1], "END", StringComparison.OrdinalIgnoreCase);
+            // Charset/collation names, and trigger order names, are user-defined.
+            if (IsToken(tokens, i - 1, "CHARSET") || IsToken(tokens, i - 1, "COLLATE") || IsToken(tokens, i - 1, "FOLLOWS") || IsToken(tokens, i - 1, "PRECEDES")
+                || (IsToken(tokens, i - 1, "SET") && IsToken(tokens, i - 2, "CHARACTER")))
+                continue;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Checks whether the BEGIN at the index is the statement of a handler declaration; i.e. immediately follows the condition list (<c>DECLARE ... HANDLER FOR condition[, ...] BEGIN</c>).
+    /// </summary>
+    private static bool IsHandlerStatement(IReadOnlyList<string> tokens, int index)
+    {
+        var i = index - 1;
+        while (i >= 0 && tokens[i] is not (";" or "(" or ")") && !IsToken(tokens, i, "BEGIN"))
+            i--;
+
+        if (!IsToken(tokens, i + 1, "DECLARE"))
+            return false;
+
+        var j = i + 2;
+        while (j < index && !(IsToken(tokens, j, "HANDLER") && IsToken(tokens, j + 1, "FOR")))
+            j++;
+
+        // Each condition is SQLSTATE [VALUE] 'state', NOT FOUND, or a single word (error code, SQLWARNING, SQLEXCEPTION, or condition name); separated by commas.
+        for (j += 2; j < index; j++)
+        {
+            if (IsToken(tokens, j, "SQLSTATE"))
+                j += IsToken(tokens, j + 1, "VALUE") ? 2 : 1;
+            else if (IsToken(tokens, j, "NOT") && IsToken(tokens, j + 1, "FOUND"))
+                j++;
+
+            if (j >= index || tokens[j] is "," or ";" or "(" or ")" or "=")
+                return false;
+
+            if (j + 1 == index)
+                return true;
+
+            if (tokens[++j] != ",")
+                return false;
+        }
 
         return false;
+    }
+
+    /// <summary>
+    /// Identifies a routine control construct (with a matching qualified END); the caller must have confirmed a routine-body statement boundary.
+    /// </summary>
+    private bool IsRoutineControlBlockOpener(IReadOnlyList<string> tokens, int index)
+    {
+        var token = tokens[index].ToUpperInvariant();
+        if (!IsConstructTerminator(token))
+            return false;
+
+        return token switch
+        {
+            "IF" => HasRoutineControlTerminator(tokens, index, "THEN"),
+            "WHILE" => HasRoutineControlTerminator(tokens, index, "DO", "LOOP"),
+            _ => true
+        };
     }
 
     /// <summary>
