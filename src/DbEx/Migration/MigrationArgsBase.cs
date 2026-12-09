@@ -3,7 +3,7 @@
 /// <summary>
 /// Provides the base <see cref="DatabaseMigrationBase"/> arguments.
 /// </summary>
-public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
+public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase, OnRamp.ICodeGeneratorRunOptions
 {
     private readonly List<MigrationAssemblyArgs> _assemblies = [new MigrationAssemblyArgs(typeof(MigrationArgsBase).Assembly)];
     private readonly HashSet<ExplicitMigrationScript> _scripts = [];
@@ -171,11 +171,27 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
     public bool DropSchemaObjects { get; set; }
 
     /// <summary>
+    /// Indicates whether to always execute the <see cref="MigrationCommand.Schema"/> phase instead of skipping it when its scripts are unchanged.
+    /// </summary>
+    public bool ForceSchema { get; set; }
+
+    /// <summary>
     /// Indicates to expect no changes during code-generation.
     /// </summary>
     /// <remarks>Will result in an error where changes are identified. This is useful in the likes of build pipelines to confirm that the underlying configuration and build output are in sync; and/or
     /// changes have been made manually overriding the generated artefacts in error.</remarks>
     public bool ExpectNoChanges { get; set; }
+
+    /// <summary>
+    /// Indicates whether to use verbose code-generation logging; i.e. log every template and artefact, including those unchanged or skipped.
+    /// </summary>
+    /// <remarks>By default, code-generation only logs the templates that resulted in a created or updated artefact.</remarks>
+    public bool IsVerbose { get; set; }
+
+    /// <summary>
+    /// Gets or sets the callback invoked after a code-generation artefact is processed.
+    /// </summary>
+    public Action<OnRamp.CodeGenArtefact>? ArtefactProcessed { get; set; }
 
     /// <summary>
     /// Gets or sets the <see cref="MigrationCommand.Reset"/> table filtering predicate.
@@ -305,11 +321,16 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase
         UpdatedByColumnName = args.UpdatedByColumnName;
         RowVersionColumnName = args.RowVersionColumnName;
         TenantIdColumnName = args.TenantIdColumnName;
+        IsDeletedColumnName = args.IsDeletedColumnName;
         RefDataCodeColumnName = args.RefDataCodeColumnName;
         RefDataTextColumnName = args.RefDataTextColumnName;
         EmitDotNetDateOnly = args.EmitDotNetDateOnly;
         EmitDotNetTimeOnly = args.EmitDotNetTimeOnly;
         DataResetFilterPredicate = args.DataResetFilterPredicate;
+        DropSchemaObjects = args.DropSchemaObjects;
+        ForceSchema = args.ForceSchema;
+        IsVerbose = args.IsVerbose;
+        ArtefactProcessed = args.ArtefactProcessed;
 
         if (args.ExecuteStatements == null)
             ExecuteStatements = null;

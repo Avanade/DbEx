@@ -2,7 +2,6 @@
 global using DbEx.DbSchema;
 global using DbEx.Migration;
 global using DbEx.SqlServer.Migration;
-global using DbUp.Support;
 global using Microsoft.Data.SqlClient;
 global using Microsoft.Extensions.Logging;
 global using System;

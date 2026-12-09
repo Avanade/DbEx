@@ -2,7 +2,6 @@
 global using DbEx.DbSchema;
 global using DbEx.Migration;
 global using DbEx.Postgres.Migration;
-global using DbUp.Support;
 global using Microsoft.Extensions.Logging;
 global using Npgsql;
 global using System;

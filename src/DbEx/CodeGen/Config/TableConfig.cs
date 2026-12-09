@@ -3,7 +3,7 @@
 /// <summary>
 /// Provides the database table code-generation configuration.
 /// </summary>
-[CodeGenClass("Table", Title = "Database table configuration.")]
+[CodeGenClass("Table", Title = "Database table configuration.", Description = "The `Table` configuration defines a database table that is to be code-generated; it is specified within the `CodeGeneration` `tables` collection. The table schema (columns) is inferred from the database at code-generation time.")]
 [CodeGenCategory("Primary", Title = "Provides the _primary_ configuration.")]
 [CodeGenCategory("Columns", Title = "Provides the configuration for the database columns.")]
 [CodeGenCategory("Entity Framework", Title = "Provides the configuration for the Entity Framework (EF) capabilities.")]

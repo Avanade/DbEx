@@ -14,9 +14,8 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new PostgresSchemaScript(migrationScript);
 
-        using var sr = script.MigrationScript.GetStreamReader();
-        var sql = sr.ReadToEnd();
-        var tokens = new SqlCommandTokenizer(sql).ReadAllTokens();
+        var sql = script.ReadSqlContent(out var expandedBatches);
+        var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
         {
@@ -46,12 +45,35 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
                     script.Name = script.FullyQualifiedName[(index + 1)..];
                 }
 
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(expandedBatches);
                 return script;
             }
         }
 
         script.ErrorMessage = "The SQL statement must be a valid 'CREATE' statement.";
         return script;
+    }
+
+    /// <summary>
+    /// Checks that the expanded SQL contains one CREATE statement in one batch.
+    /// </summary>
+    private static bool DetermineIsDefinitionOnly(IReadOnlyList<string> batches)
+    {
+        if (batches.Count != 1)
+            return false;
+
+        if (batches[0].Contains('\\') || batches[0].Contains('\0'))
+            return false;
+
+        // Npgsql's client-side statement splitter only treats U+0080-U+00FF as identifier characters; a '$' following a higher character may therefore start a dollar-quote for Npgsql but not for the lexer (or server).
+        for (var i = 1; i < batches[0].Length; i++)
+        {
+            if (batches[0][i] == '$' && batches[0][i - 1] > '\u00FF')
+                return false;
+        }
+
+        var tokens = PostgresSqlLexer.Default.Lex(batches[0]);
+        return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && PostgresSqlLexer.Default.IsSingleStatement(tokens);
     }
 
     /// <summary>
@@ -65,65 +87,4 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
 
     /// <inheritdoc/>
     public override string SqlCreateStatement => $"CREATE {(SupportsReplace ? "OR REPLACE " : "")}{Type.ToUpperInvariant()} \"{Schema}\".\"{Name}\"";
-
-    private class SqlCommandTokenizer(string sqlText) : SqlCommandReader(sqlText)
-    {
-        private readonly char[] delimiters = ['(', ')', ';', ',', '='];
-
-        public string[] ReadAllTokens()
-        {
-            var words = new List<string>();
-            var sb = new StringBuilder();
-
-            while (!HasReachedEnd)
-            {
-                ReadCharacter += (type, c) =>
-                {
-                    switch (type)
-                    {
-                        case CharacterType.Command:
-                            if (char.IsWhiteSpace(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                                break;
-                            }
-                            else if (delimiters.Contains(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                            }
-
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.BracketedText:
-                        case CharacterType.QuotedString:
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.SlashStarComment:
-                        case CharacterType.DashComment:
-                        case CharacterType.CustomStatement:
-                        case CharacterType.Delimiter:
-                            break;
-
-                        default:
-                            throw new ArgumentOutOfRangeException(nameof(type), type, null);
-                    }
-                };
-
-                Parse();
-            }
-
-            if (sb.Length > 0)
-                words.Add(sb.ToString());
-
-            return [.. words];
-        }
-    }
 }

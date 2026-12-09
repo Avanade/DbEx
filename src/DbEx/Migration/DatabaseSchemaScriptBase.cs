@@ -74,6 +74,40 @@ public abstract class DatabaseSchemaScriptBase(DatabaseMigrationScript migration
     public bool SupportsReplace { get; protected set; }
 
     /// <summary>
+    /// Indicates whether the script contains only the single object definition (i.e. no additional batches or statements with potential side-effects).
+    /// </summary>
+    /// <remarks>Defaults to <c>false</c>; a provider must positively confirm. Only where all schema scripts are definition-only can the <see cref="MigrationCommand.Schema"/> phase be skipped when unchanged.</remarks>
+    public bool IsDefinitionOnly { get; protected set; }
+
+    /// <summary>
+    /// Gets the SHA-256 hash of the executable SQL batches after runtime parameter replacement, preserving line endings within each batch.
+    /// </summary>
+    /// <remarks>Where <c>null</c> the <see cref="MigrationCommand.Schema"/> phase can not be skipped.</remarks>
+    public string? ContentHash { get; private set; }
+
+    /// <summary>
+    /// Reads the SQL content from the <see cref="MigrationScript"/> and computes the corresponding <see cref="ContentHash"/>.
+    /// </summary>
+    /// <returns>The SQL content.</returns>
+    /// <remarks>Only the <see cref="ContentHash"/> is retained; the content itself is not to minimize memory usage.</remarks>
+    protected string ReadSqlContent() => ReadSqlContent(out _);
+
+    /// <summary>
+    /// Reads the original SQL for object discovery and provides the expanded batches for structural analysis.
+    /// </summary>
+    /// <param name="expandedBatches">The SQL batches with runtime parameters substituted in execution order.</param>
+    /// <returns>The original SQL content.</returns>
+    protected string ReadSqlContent(out IReadOnlyList<string> expandedBatches)
+    {
+        using var sr = MigrationScript.GetStreamReader();
+        var sql = sr.ReadToEnd();
+        var migration = MigrationScript.DatabaseMigration;
+        expandedBatches = SqlScriptParser.SplitIntoBatches(sql).Select(migration.ReplaceSqlRuntimeParameters).ToArray();
+        ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(expandedBatches)));
+        return sql;
+    }
+
+    /// <summary>
     /// Gets the corresponding SQL drop statement for the underlying <see cref="Type"/> and <see cref="Name"/>.
     /// </summary>
     public abstract string SqlDropStatement { get; }

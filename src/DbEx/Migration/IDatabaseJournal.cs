@@ -35,3 +35,21 @@ public interface IDatabaseJournal
     /// <param name="script">The <see cref="DatabaseMigrationScript"/>.</param>
     Task AuditScriptExecutionAsync(DatabaseMigrationScript script, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Optional journal capability for persisting the last successful schema-script fingerprint.
+/// </summary>
+public interface IDatabaseSchemaStateJournal
+{
+    /// <summary>
+    /// Gets the most recently recorded DbEx schema state, or <see langword="null"/> when none exists, without creating the journal.
+    /// </summary>
+    Task<string?> GetLatestSchemaStateAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records a DbEx schema state after ensuring the journal exists.
+    /// </summary>
+    /// <param name="state">The schema state marker.</param>
+    /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
+    Task RecordSchemaStateAsync(string state, CancellationToken cancellationToken = default);
+}

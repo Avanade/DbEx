@@ -1,4 +1,7 @@
-﻿namespace DbEx.SqlServer.Migration;
+﻿using Microsoft.SqlServer.TransactSql.ScriptDom;
+using System.IO;
+
+namespace DbEx.SqlServer.Migration;
 
 /// <summary>
 /// Provides the SQL Server database schema script functionality.
@@ -14,9 +17,8 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new SqlServerSchemaScript(migrationScript);
 
-        using var sr = script.MigrationScript.GetStreamReader();
-        var sql = sr.ReadToEnd();
-        var tokens = new SqlCommandTokenizer(sql).ReadAllTokens();
+        var sql = script.ReadSqlContent(out var expandedBatches);
+        var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
         {
@@ -46,12 +48,45 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
                     script.Name = script.FullyQualifiedName[(index + 1)..];
                 }
 
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(expandedBatches);
                 return script;
             }
         }
 
         script.ErrorMessage = "The SQL statement must be a valid 'CREATE' statement.";
         return script;
+    }
+
+    /// <summary>
+    /// Checks that the expanded batches contain one object definition, allowing separate SET-only batches.
+    /// </summary>
+    private static bool DetermineIsDefinitionOnly(IEnumerable<string> batches)
+    {
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var foundDefinition = false;
+        foreach (var batch in batches)
+        {
+            using var reader = new StringReader(batch);
+            if (parser.Parse(reader, out var errors) is not TSqlScript script || errors.Count != 0 || script.Batches.Count > 1
+                || script.ScriptTokenStream.Any(x => x.TokenType == TSqlTokenType.Go))
+                return false;
+
+            if (script.Batches.Count == 0)
+                continue;
+
+            var statements = script.Batches[0].Statements;
+            if (statements.All(x => x is SetOnOffStatement))
+                continue;
+
+            if (foundDefinition || statements.Count != 1 || statements[0] is not (CreateViewStatement or CreateOrAlterViewStatement
+                or CreateProcedureStatement or CreateOrAlterProcedureStatement or CreateFunctionStatement or CreateOrAlterFunctionStatement
+                or CreateTriggerStatement or CreateOrAlterTriggerStatement or CreateTypeStatement))
+                return false;
+
+            foundDefinition = true;
+        }
+
+        return foundDefinition;
     }
 
     /// <summary>
@@ -65,65 +100,4 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
 
     /// <inheritdoc/>
     public override string SqlCreateStatement => $"CREATE {(SupportsReplace ? "OR ALTER " : "")}{Type.ToUpperInvariant()} [{Schema}].[{Name}]";
-
-    private class SqlCommandTokenizer(string sqlText) : SqlCommandReader(sqlText)
-    {
-        private readonly char[] delimiters = ['(', ')', ';', ',', '='];
-
-        public string[] ReadAllTokens()
-        {
-            var words = new List<string>();
-            var sb = new StringBuilder();
-
-            while (!HasReachedEnd)
-            {
-                ReadCharacter += (type, c) =>
-                {
-                    switch (type)
-                    {
-                        case CharacterType.Command:
-                            if (char.IsWhiteSpace(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                                break;
-                            }
-                            else if (delimiters.Contains(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                            }
-
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.BracketedText:
-                        case CharacterType.QuotedString:
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.SlashStarComment:
-                        case CharacterType.DashComment:
-                        case CharacterType.CustomStatement:
-                        case CharacterType.Delimiter:
-                            break;
-
-                        default:
-                            throw new ArgumentOutOfRangeException(nameof(type), type, null);
-                    }
-                };
-
-                Parse();
-            }
-
-            if (sb.Length > 0)
-                words.Add(sb.ToString());
-
-            return [.. words];
-        }
-    }
 }

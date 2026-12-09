@@ -1,12 +1,15 @@
 ﻿namespace DbEx.Migration;
 
 /// <summary>
-/// Represents the base capabilities for the database migration orchestrator leveraging <see href="https://dbup.readthedocs.io/en/latest/">DbUp</see> (where applicable).
+/// Represents the base capabilities for the database migration orchestrator.
 /// </summary>
 public abstract class DatabaseMigrationBase : IDisposable
 {
     private const string NothingFoundText = "  ** Nothing found. **";
     private const string OnDatabaseCreateName = "post.database.create";
+    private const int SchemaFingerprintVersion = 1;
+    private const string SchemaStateInvalidated = "Invalidated";
+    private const string SchemaStateHashPrefix = "Hash:";
     private HandlebarsCodeGenerator? _dataCodeGen;
     private bool _hasInitialized = false;
 
@@ -398,6 +401,16 @@ public abstract class DatabaseMigrationBase : IDisposable
     }
 
     /// <summary>
+    /// Records that the schema scripts must run again.
+    /// </summary>
+    /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
+    private async Task InvalidateSchemaStateAsync(CancellationToken cancellationToken)
+    {
+        if (Journal is IDatabaseSchemaStateJournal schemaStateJournal)
+            await schemaStateJournal.RecordSchemaStateAsync(SchemaStateInvalidated, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Execute the <paramref name="script"/> (which may contain multiple commands).
     /// </summary>
     /// <param name="script">The <see cref="DatabaseMigrationScript"/>.</param>
@@ -528,14 +541,63 @@ public abstract class DatabaseMigrationBase : IDisposable
             AddScript(scripts, s.Assembly, s.Name);
         }
 
+        var unembeddedScripts = GetUnembeddedMigrationScripts(Args.OutputDirectory, MigrationsNamespace, SchemaConfig.ScriptSuffix, scripts.Select(x => x.Name));
+        if (unembeddedScripts.Count > 0)
+        {
+            Logger.LogError("{Content}", $"  Found {unembeddedScripts.Count} migration script(s) on disk that are not embedded and will not be applied:");
+            foreach (var script in unembeddedScripts)
+            {
+                Logger.LogError("{Content}", $"    {script.FullName}");
+            }
+
+            Logger.LogError("{Content}", "  Rebuild the project and ensure the migration script(s) are included as embedded resources.");
+            Logger.LogInformation("{Content}", string.Empty);
+            return false;
+        }
+
         if (scripts.Count == 0)
         {
             Logger.LogInformation("{Content}", NothingFoundText);
             return true;
         }
 
+        var previous = new HashSet<string>(await Journal.GetExecutedScriptsAsync(cancellationToken).ConfigureAwait(false), StringComparer.Ordinal);
+        if (scripts.Any(x => x.RunAlways || !previous.Contains(x.Name)))
+            await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
+
         Logger.LogInformation("{Content}", "  Execute the embedded resources...");
         return await ExecuteScriptsAsync(scripts, true, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static List<FileInfo> GetUnembeddedMigrationScripts(DirectoryInfo? outputDirectory, string migrationsNamespace, string scriptSuffix, IEnumerable<string> embeddedMigrationNames)
+    {
+        if (outputDirectory is null)
+            return [];
+
+        var migrationsDirectory = new DirectoryInfo(Path.Combine(outputDirectory.FullName, migrationsNamespace));
+        if (!migrationsDirectory.Exists)
+            return [];
+
+        var embeddedNames = embeddedMigrationNames.ToArray();
+        return migrationsDirectory.GetFiles($"*.{scriptSuffix}", SearchOption.AllDirectories)
+            .Where(file => !file.Name.Equals($"{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase)
+                && !file.Name.EndsWith($".{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase))
+            .Where(file =>
+            {
+                var relativePath = Path.GetRelativePath(migrationsDirectory.FullName, file.FullName);
+                var relativeDirectory = Path.GetDirectoryName(relativePath);
+                var normalizedDirectory = string.IsNullOrEmpty(relativeDirectory)
+                    ? string.Empty
+                    : string.Join('.', relativeDirectory.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)
+                        .Select(segment =>
+                        {
+                            var normalized = segment.Replace(' ', '_').Replace('-', '_');
+                            return normalized.Length > 0 && char.IsDigit(normalized[0]) ? $"_{normalized}" : normalized;
+                        })) + ".";
+                var resourceSuffix = $".{migrationsNamespace}.{normalizedDirectory}{Path.GetFileName(relativePath)}";
+                return !embeddedNames.Any(name => name.EndsWith(resourceSuffix, StringComparison.InvariantCultureIgnoreCase));
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -549,14 +611,23 @@ public abstract class DatabaseMigrationBase : IDisposable
         if (CodeGenConfigFile == null || !CodeGenConfigFile.Exists)
             throw new InvalidOperationException("Internal error; expected code-gen configuration file to be set and to exist; or alternatively, this method can be overridden to provide the custom code-generation functionality.");
 
-        // Create the code-generator arguments.
+        // Create the code-generator arguments; tracking any newly created migration scripts as these will not have been applied by the preceding Migrate command.
+        var createdMigrationScripts = new List<FileInfo>();
         var cga = new CodeGeneratorArgs
         {
             Logger = Args.Logger,
             OutputDirectory = Args.OutputDirectory,
             ScriptFileName = "Database.yaml",
             ConfigFileName = CodeGenConfigFile.FullName,
-            ExpectNoChanges = Args.ExpectNoChanges
+            ExpectNoChanges = Args.ExpectNoChanges,
+            IsVerbose = Args.IsVerbose,
+            ArtefactProcessed = artefact =>
+            {
+                if (artefact.Outcome == CodeGenOutcome.Created && !artefact.IsSimulation && IsMigrationScriptPath(artefact.FullPath))
+                    createdMigrationScripts.Add(new FileInfo(artefact.FullPath));
+
+                Args.ArtefactProcessed?.Invoke(artefact);
+            }
         };
 
         cga.Parameters.Add("__migrator", this);
@@ -572,7 +643,11 @@ public abstract class DatabaseMigrationBase : IDisposable
         try
         {
             var stats = await codeGenerator.GenerateAsync(cga.ConfigFileName).ConfigureAwait(false);
-            return (true, $", Files: Unchanged = {stats.NotChangedCount}, Updated = {stats.UpdatedCount}, Created = {stats.CreatedCount}, TotalLines = {stats.LinesOfCodeCount}");
+            if (createdMigrationScripts.Count > 0 && !OnCodeGenMigrationScriptsCreated(createdMigrationScripts))
+                return (false, null);
+
+            var skipped = stats.GenOnceSkippedCount == 0 ? string.Empty : $", GenOnceSkipped = {stats.GenOnceSkippedCount}";
+            return (true, $", Files: Unchanged = {stats.NotChangedCount}, Updated = {stats.UpdatedCount}, Created = {stats.CreatedCount}{skipped}, TotalLines = {stats.LinesOfCodeCount}");
         }
         catch (CodeGenException cgex)
         {
@@ -586,6 +661,43 @@ public abstract class DatabaseMigrationBase : IDisposable
             Logger.LogInformation("{Content}", string.Empty);
             return (false, null);
         }
+    }
+
+    /// <summary>
+    /// Invoked after code-generation where one or more new migration scripts (see <see cref="MigrationsNamespace"/>) were created.
+    /// </summary>
+    /// <param name="scripts">The newly created migration script files.</param>
+    /// <returns><c>true</c> to continue; otherwise, <c>false</c> to fail the command.</returns>
+    /// <remarks>Code-generation is executed after the <see cref="MigrationCommand.Migrate"/> command and migration scripts are only probed as embedded resources; as such, newly created scripts
+    /// can not be applied until the project has been rebuilt. Where <see cref="MigrationCommand.Migrate"/> was requested the default implementation will log an error and return <c>false</c>
+    /// to avoid subsequent commands executing against a partially migrated database; otherwise, a warning is logged and <c>true</c> is returned.</remarks>
+    protected virtual bool OnCodeGenMigrationScriptsCreated(IReadOnlyList<FileInfo> scripts)
+    {
+        var fail = Args.MigrationCommand.HasFlag(MigrationCommand.Migrate);
+        var level = fail ? LogLevel.Error : LogLevel.Warning;
+        Logger.Log(level, "{Content}", $"  Code-generation created {scripts.Count} new migration script(s) that have not been applied to the database:");
+        foreach (var script in scripts)
+        {
+            Logger.Log(level, "{Content}", $"    {script.FullName}");
+        }
+
+        Logger.Log(level, "{Content}", "  Rebuild the project (to embed the new script(s)) and re-run the migration to apply.");
+        Logger.LogInformation("{Content}", string.Empty);
+        return !fail;
+    }
+
+    /// <summary>
+    /// Indicates whether the <paramref name="path"/> is located within the <see cref="MigrationArgsBase.OutputDirectory"/> <see cref="MigrationsNamespace"/> directory (including sub-directories).
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    /// <returns><c>true</c> where a migration script path; otherwise, <c>false</c>.</returns>
+    protected bool IsMigrationScriptPath(string path)
+    {
+        if (Args.OutputDirectory is null || string.IsNullOrEmpty(path))
+            return false;
+
+        var directory = Path.GetFullPath(Path.Combine(Args.OutputDirectory.FullName, MigrationsNamespace)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(path).StartsWith(directory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -680,9 +792,41 @@ public abstract class DatabaseMigrationBase : IDisposable
             list.Add(script);
         }
 
+        var orderedSchemaScripts = list.OrderBy(x => x.SchemaOrder).ThenBy(x => x.TypeOrder).ThenBy(x => x.Schema).ThenBy(x => x.Name).ToList();
+        var unsafeScripts = orderedSchemaScripts.Where(x => !x.IsDefinitionOnly || x.ContentHash is null).Select(x => x.MigrationScript).ToList();
+        var fingerprint = unsafeScripts.Count == 0 ? CalculateSchemaFingerprint(orderedSchemaScripts) : null;
+        var schemaStateJournal = Journal as IDatabaseSchemaStateJournal;
+
+        if (Args.ForceSchema)
+            Logger.LogInformation("{Content}", "  Schema execution forced by configuration or command line.");
+        else if (Args.DropSchemaObjects)
+            Logger.LogInformation("{Content}", "  Schema execution forced because schema objects are configured to be dropped.");
+        else if (unsafeScripts.Count > 0)
+            Logger.LogInformation("{Content}", $"  Schema execution enabled because the following script(s) could not be confirmed as containing only the object definition (e.g. additional batches or statements): {string.Join(", ", unsafeScripts.Select(x => x.Name))}");
+        else if (schemaStateJournal is null)
+            Logger.LogWarning("{Content}", "  The configured journal does not support schema-state tracking; schema scripts will run every time.");
+        else
+        {
+            var lastState = await schemaStateJournal.GetLatestSchemaStateAsync(cancellationToken).ConfigureAwait(false);
+            if (string.Equals(lastState, $"{SchemaStateHashPrefix}{fingerprint}", StringComparison.Ordinal))
+            {
+                Logger.LogInformation("{Content}", "  Schema unchanged; skipped. Use --force-schema to execute.");
+                return true;
+            }
+
+            Logger.LogInformation("{Content}", lastState == SchemaStateInvalidated
+                ? "  Schema execution enabled because a previous migration, SQL execution, or schema run was incomplete."
+                : lastState == null
+                    ? "  Schema execution enabled because no successful schema fingerprint exists."
+                    : "  Schema execution enabled because the schema scripts or execution settings have changed.");
+        }
+
         // Drop all existing (in reverse order).
         Logger.LogInformation("{Content}", string.Empty);
         Logger.LogInformation("{Content}", "  Drop known schema objects...");
+
+        if (schemaStateJournal is not null)
+            await schemaStateJournal.RecordSchemaStateAsync(SchemaStateInvalidated, cancellationToken).ConfigureAwait(false);
 
         var fullDrop = Args.DropSchemaObjects;
         if (!fullDrop && MustDropSchemaObjectTypes.Length > 0)
@@ -708,7 +852,7 @@ public abstract class DatabaseMigrationBase : IDisposable
         ss.Clear();
         Logger.LogInformation("{Content}", string.Empty);
         Logger.LogInformation("{Content}", "  Create (or replace) known schema objects...");
-        foreach (var sor in list.OrderBy(x => x.SchemaOrder).ThenBy(x => x.TypeOrder).ThenBy(x => x.Schema).ThenBy(x => x.Name))
+        foreach (var sor in orderedSchemaScripts)
         {
             var migrationScript = sor.MigrationScript;
             migrationScript.GroupOrder = i++;
@@ -717,7 +861,52 @@ public abstract class DatabaseMigrationBase : IDisposable
             ss.Add(migrationScript);
         }
 
-        return await ExecuteScriptsAsync(ss, true, cancellationToken).ConfigureAwait(false);
+        if (!await ExecuteScriptsAsync(ss, true, cancellationToken).ConfigureAwait(false))
+            return false;
+
+        if (schemaStateJournal is not null && fingerprint is not null)
+            await schemaStateJournal.RecordSchemaStateAsync($"{SchemaStateHashPrefix}{fingerprint}", cancellationToken).ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Calculates the fingerprint for the ordered schema scripts and settings that affect their execution.
+    /// </summary>
+    /// <param name="scripts">The schema scripts in execution order.</param>
+    /// <returns>The SHA-256 fingerprint.</returns>
+    internal string CalculateSchemaFingerprint(IEnumerable<DatabaseSchemaScriptBase> scripts)
+    {
+        var content = new StringBuilder();
+        void Append(string? value)
+        {
+            value ??= string.Empty;
+            content.Append(value.Length).Append(':').Append(value);
+        }
+
+        Append($"DbEx.SchemaFingerprint.{SchemaFingerprintVersion}");
+        Append(Provider);
+        Append(SchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in SchemaObjectTypes)
+            Append(value);
+
+        Append(MustDropSchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in MustDropSchemaObjectTypes)
+            Append(value);
+
+        Append(Args.SchemaOrder.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in Args.SchemaOrder)
+            Append(value);
+
+        var orderedScripts = scripts.ToList();
+        Append(orderedScripts.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var schemaScript in orderedScripts)
+        {
+            Append(schemaScript.MigrationScript.Name);
+            Append(schemaScript.ContentHash);
+        }
+
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(content.ToString())));
     }
 
     /// <summary>
@@ -1058,6 +1247,9 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         if (statements.Length >= 1000)
             throw new ArgumentException("A maximum of 999 SQL statements may be executed at one-time.", nameof(statements));
+
+        if (Journal is IDatabaseSchemaStateJournal schemaStateJournal && (await schemaStateJournal.GetLatestSchemaStateAsync(cancellationToken).ConfigureAwait(false))?.StartsWith(SchemaStateHashPrefix, StringComparison.Ordinal) == true)
+            await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
 
         for (int i = 0; i < statements.Length; i++)
         {

@@ -14,7 +14,9 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
     private const string EntryAssemblyOnlyOptionName = "entry-assembly-only";
     private const string AcceptPromptsOptionName = "accept-prompts";
     private const string DropSchemaObjectsName = "drop-schema-objects";
+    private const string ForceSchemaName = "force-schema";
     private const string ExpectNoChangesName = "expect-no-changes";
+    private const string VerboseName = "verbose";
     private CommandArgument<MigrationCommand>? _commandArg;
     private CommandArgument? _additionalArgs;
     private CommandOption? _helpOption;
@@ -110,9 +112,11 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
         ConsoleOptions.Add(nameof(MigrationArgsBase.Assemblies), app.Option("-a|--assembly", "Assembly containing embedded resources (multiple can be specified in probing order).", CommandOptionType.MultipleValue));
         ConsoleOptions.Add(nameof(MigrationArgsBase.Parameters), app.Option("-p|--param", "Parameter expressed as a 'Name=Value' pair (multiple can be specified).", CommandOptionType.MultipleValue));
         ConsoleOptions.Add(EntryAssemblyOnlyOptionName, app.Option("-eo|--entry-assembly-only", "Use the entry assembly only (ignore all other assemblies).", CommandOptionType.NoValue));
-        ConsoleOptions.Add(DropSchemaObjectsName, app.Option("-dso|--drop-schema-objects", "Drop all known schema objects before applying; bypasses automatic skip where all scripts are replacements.", CommandOptionType.NoValue));
+        ConsoleOptions.Add(DropSchemaObjectsName, app.Option("-dso|--drop-schema-objects", "Drop all known schema objects before applying; always executes schema scripts.", CommandOptionType.NoValue));
+        ConsoleOptions.Add(ForceSchemaName, app.Option("--force-schema", "Always execute the schema scripts, even when their contents have not changed.", CommandOptionType.NoValue));
         ConsoleOptions.Add(AcceptPromptsOptionName, app.Option("--accept-prompts", "Accept prompts; command should _not_ stop and wait for user confirmation (DROP or RESET commands).", CommandOptionType.NoValue));
         ConsoleOptions.Add(ExpectNoChangesName, app.Option("--expect-no-changes", "Indicates to expect no changes during code-generation (i.e. result in error on change).", CommandOptionType.NoValue));
+        ConsoleOptions.Add(VerboseName, app.Option("-v|--verbose", "Indicates verbose code-generation logging; lists all templates/artefacts, including those unchanged or skipped.", CommandOptionType.NoValue));
         _additionalArgs = app.Argument("args", "Additional arguments; 'Script' arguments (first being the script name) -or- 'Execute' (each being a file-path or raw SQL statement) -or- 'Inspect' (schema where applicable plus one or more table names).", multipleValues: true);
 
         OnBeforeExecute(app);
@@ -202,10 +206,19 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
             if (dso is not null && dso.HasValue())
                 Args.DropSchemaObjects = true;
 
+            var fs = GetCommandOption(ForceSchemaName);
+            if (fs is not null && fs.HasValue())
+                Args.ForceSchema = true;
+
             // Handle expect no changes.
             var enc = GetCommandOption(ExpectNoChangesName);
             if (enc is not null && enc.HasValue())
                 Args.ExpectNoChanges = true;
+
+            // Handle verbose.
+            var vo = GetCommandOption(VerboseName);
+            if (vo is not null && vo.HasValue())
+                Args.IsVerbose = true;
 
             return res;
         });
@@ -475,6 +488,9 @@ public abstract class MigrationConsoleBase(MigrationArgsBase args)
 
         if (migrator.Args.ExpectNoChanges)
             migrator.Args.Logger.LogInformation("{Content}", $"Expect-no-changes");
+
+        if (migrator.Args.IsVerbose)
+            migrator.Args.Logger.LogInformation("{Content}", $"Verbose");
 
         additional?.Invoke(migrator.Args.Logger);
 

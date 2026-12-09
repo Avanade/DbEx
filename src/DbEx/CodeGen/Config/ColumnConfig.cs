@@ -3,7 +3,7 @@
 /// <summary>
 /// Provides the database column code-generation configuration.
 /// </summary>
-[CodeGenClass("Column", Title = "Database column configuration.")]
+[CodeGenClass("Column", Title = "Database column configuration.", Description = "The `Column` configuration enables the inferred database column to be overridden; it is specified within the `Table` `columns` collection.")]
 [CodeGenCategory("Primary", Title = "Provides the _primary_ configuration.")]
 [CodeGenCategory("Entity Framework", Title = "Provides the configuration for the Entity Framework (EF) capabilities.")]
 public class ColumnConfig : ConfigBase<CodeGenConfig, TableConfig>

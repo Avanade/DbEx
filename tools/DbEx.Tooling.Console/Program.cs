@@ -16,7 +16,8 @@ public static class Program
                     break;
 
                 case "--GENERATE-DOC-MARKDOWN":
-                    // TODO: MarkdownDocumentationGenerator.Generate<CodeGenConfig>()
+                    Directory.CreateDirectory("../../docs");
+                    MarkdownDocumentationGenerator.Generate<CodeGenConfig>(directory: "../../docs", includeExample: false, addBreaksBetweenSections: true, fileCreation: fn => System.Console.WriteLine($"> Created: {fn}"));
                     break;
             }
         }

@@ -32,7 +32,7 @@ The included [change log](CHANGELOG.md) details all key changes per published ve
 
 Traditionally, a [Data-tier Application (DAC)](https://docs.microsoft.com/en-us/sql/relational-databases/data-tier-applications/data-tier-applications) is used to provide a logical means to define all of the SQL Server objects - like tables, views, and instance objects, including logins - associated with a database. A DAC is a self-contained unit of SQL Server database deployment that enables data-tier developers and database administrators to package SQL Server objects into a portable artifact called a DAC package, also known as a DACPAC. This is largely specific to Microsoft SQL Server. Alternatively, there are other tools such as [redgate](https://www.red-gate.com/products/sql-development/sql-toolbelt-essentials/) that may be used. DbUp provides a more explicit approach, one that Microsoft similarily adopts with the likes of [EF Migrations](https://docs.microsoft.com/en-us/ef/core/managing-schemas/migrations/).
 
-_DbEx_ provides additional functionality to improve the end-to-end experience of managing database migrations/updates leveraging the concepts of DbUp. _DbEx_ prior to version `1.0.14` exclusively leveraged DbUb; however, due to the slow uptake of some key pull requests by the maintainers of _DbUp_ which was starting to impose limitations on _DbEx_. The decision was made to emulate some functionality internally to achieve the functionality goals of _DbEx_. The changes are compatible with the underlying [journaling](./src/DbEx/Migration/IDatabaseJournal.cs) that DbUp leverages (i.e. simulates the same).
+_DbEx_ provides additional functionality to improve the end-to-end experience of managing database migrations/updates leveraging the concepts of DbUp. _DbEx_ prior to version `1.0.14` exclusively leveraged DbUb; however, due to the slow uptake of some key pull requests by the maintainers of _DbUp_ which was starting to impose limitations on _DbEx_. The decision was made to emulate some functionality internally to achieve the functionality goals of _DbEx_. The changes are compatible with the underlying [journaling](./src/DbEx/Migration/IDatabaseJournal.cs) that DbUp leverages (i.e. simulates the same). As of version `3.6.0` _DbEx_ no longer has any dependency on _DbUp_; the `GO` batch splitting is provided internally by _DbEx_ and is behavior-compatible with that previously used.
 
 <br/>
 
@@ -60,7 +60,7 @@ Command | Description
 `Drop` | Drop the existing database (where it already exists).
 `Create` | Create the database (where it does not already exist).
 [`Migrate`](#Migrate) | Being the upgrading of a database overtime using order-based migration scripts; the tool is consistent with the philosophy of [DbUp](https://dbup.readthedocs.io/en/latest/philosophy-behind-dbup/) to enable.
-`CodeGen` | Provides opportunity to integrate a code-generation step where applicable (none by default).
+`CodeGen` | Provides opportunity to integrate a [code-generation](#CodeGen) step; enabled automatically where a `dbex.yaml` configuration file is found.
 [`Schema`](#Schema) | There are a number of database schema objects that can be managed outside of the above migrations, that are dropped and (re-)applied to the database using their native `Create` statement.
 `Reset` | Resets the database by deleting all existing data (exclusions can be configured).
 [`Data`](#Data) | There is data, for example *Reference Data* that needs to be applied to a database. This provides a simpler configuration than specifying the required SQL statements directly (which is also supported). This is _also_ useful for setting up Master and Transaction data for the likes of testing scenarios.
@@ -92,11 +92,35 @@ Over time there will be more than one script updating a single object, for examp
 
 The migration scripts must be marked as embedded resources, and reside under the `Migrations` folder within the c# project. A naming convention should be used to ensure they are to be executed in the correct order; it is recommended that the name be prefixed by the date and time, followed by a brief description of the purpose. For example: `20181218-081540-create-demo-person-table.sql`
 
+During migration, DbEx also checks `<OutputDirectory>/Migrations` for script files that do not match an embedded migration resource. It fails instead of silently skipping them; rebuild the project and ensure the files are included as embedded resources.
+
 A migration script can contain basic moustache value replacement syntax such as `{{Company}}`, this will then be replaced at runtime by the corresponding `Company` parameter value; see [`MigrationArgs.Parameters`](./src/DbEx/Migration/MigrationArgsBase.cs). These parameters (`Name=Value` pairs) can also be command-line specified.
 
 It is recommended that each script be enclosed by a transaction that can be rolled back in the case of error; otherwise, a script could be partially applied and will then need manual intervention to resolve.
 
 _Note_: There are _special case_ scripts that will be executed pre- and post- migration deployments. In that any scripts ending with `.pre.deploy.sql` will always be executed before the migrations are attempted, and any scripts ending with `.post.deploy.sql` will always be executed after all the migrations have successfully executed. Finally, any scripts ending with `.post.database.create.sql` will only be executed when (after) the database is created.
+
+<br/>
+
+### CodeGen
+
+Database-driven by-convention code-generation (leverages [`OnRamp`](https://github.com/avanade/onramp)) is enabled where a `dbex.yaml` configuration file exists within the output directory (generally the database project root). The database schema is inferred at code-generation time, with the configuration used to select the tables and override the inferred columns where required; see the test [`dbex.yaml`](./tests/DbEx.Test.Console/dbex.yaml) for an example.
+
+The configuration is defined by the [`dbex.json`](./schema/dbex.json) JSON schema, which can be referenced within the YAML to enable editor intellisense and validation:
+
+``` yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Avanade/DbEx/refs/heads/main/schema/dbex.json
+```
+
+The configuration reference documentation is as follows:
+
+Config | Description
+-|-
+[`CodeGeneration`](./docs/CodeGeneration.md) | The root `dbex.yaml` configuration.
+[`Table`](./docs/Table.md) | The database table configuration.
+[`Column`](./docs/Column.md) | The database column configuration.
+
+_Note_: Both the JSON schema and the documentation are generated from the underlying [configuration](./src/DbEx/CodeGen/Config) using the [`DbEx.Tooling.Console`](./tools/DbEx.Tooling.Console/generate.ps1); these should not be edited directly.
 
 <br/>
 
@@ -115,6 +139,8 @@ The schema scripts must be marked as embedded resources, and reside under the `S
 A schema script script can contain basic moustache value replacement syntax such as `{{Company}}`, this will then be replaced at runtime by the corresponding `Company` parameter value; see [`MigrationArgs.Parameters`](./src/DbEx/Migration/MigrationArgsBase.cs). These parameters (`Name=Value` pairs) can also be command-line specified.
 
 The `Schema` folder is used to encourage the usage of database schemas. Therefore, directly under should be the schema name, for example `dbo` or `Ref`. Then sub-folders for the object types as per [Azure Data Studio](https://docs.microsoft.com/en-au/sql/azure-data-studio/what-is), for example `Functions`, `Stored Procedures` or `Types\User-Defined Table Types`. 
+
+DbEx stores a SHA-256 fingerprint of the schema scripts in the journal and skips the complete `Schema` phase when the scripts and relevant execution settings have not changed. Connection and session settings that affect schema resolution (such as PostgreSQL `search_path`) are not included in the fingerprint. Any `Migrate` script that runs or an `Execute` command invalidates an existing fingerprint; standalone `Execute` does not create a journal. Each provider checks the SQL after runtime parameter substitution for a single object definition in one batch (SQL Server allows separate `SET option ON|OFF` batches). If the provider cannot confirm this, for example because of a trailing `GRANT` or a MySQL `/*!` executable comment, the phase runs every time and logs the script names. Changes made directly to the database outside DbEx are not detected. Use `--force-schema` to always execute the phase, including after changing connection or session settings, or set `MigrationArgsBase.ForceSchema = true` to retain the previous always-execute behavior. The `--drop-schema-objects` option also always executes the phase.
 
 <br/>
 
@@ -221,6 +247,8 @@ Options:
   -p|--param                 Parameter expressed as a 'Name=Value' pair (multiple can be specified).
   -eo|--entry-assembly-only  Use the entry assembly only (ignore all other assemblies).
   --accept-prompts           Accept prompts; command should _not_ stop and wait for user confirmation (DROP or RESET commands).
+  --expect-no-changes        Indicates to expect no changes during code-generation (i.e. result in error on change).
+  -v|--verbose               Indicates verbose code-generation logging; lists all templates/artefacts, including those unchanged or skipped.
 ```
 
 The [`DbEx.Test.Console`](./tests/DbEx.Test.Console) demonstrates how this can be leveraged. The command-line arguments need to be passed through to support the standard options. Additional methods exist to specify defaults or change behaviour as required. An example [`Program.cs`](./tests/DbEx.Test.Console/Program.cs) is as follows.
@@ -322,7 +350,7 @@ For **an omitted parameter whose literal template default is exactly `Schema`**,
 2. The top-level string `schema` in `dbex.yaml` under the configured output directory.
 3. Literal `Schema` when the file or key is absent.
 
-Explicit input, including explicit `Schema` or null, is not replaced. Other defaults such as `Name` and `Outbox` are unchanged. Existing built-in templates with a `Schema` default participate in this lookup; the built-in `script schema` template defaults to `Name`, so it is unchanged. No YAML file is required for explicit-only exports or other literal defaults.
+Explicit input, including explicit `Schema` or null, is not replaced. Other defaults such as `Name` are unchanged. Existing built-in templates with a `Schema` default participate in this lookup; the built-in `script schema` template defaults to `Name`, so it is unchanged. No YAML file is required for explicit-only exports or other literal defaults.
 
 YAML is read only when a Schema default needs resolution. At that point malformed YAML, duplicate keys, a non-mapping document, or a present blank/null/non-string `schema` produces an error before writing a migration. No CodeGen, database inspection, or configuration rewrite occurs. Help uses the same resolution rules to display effective defaults and honors assembly, output, entry-assembly-only, and named parameter options even after `--help`.
 
