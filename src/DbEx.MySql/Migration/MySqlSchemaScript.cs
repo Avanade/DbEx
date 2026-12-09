@@ -37,11 +37,14 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
     }
 
     /// <summary>
-    /// Checks that the expanded SQL contains one CREATE statement in one batch.
+    /// Checks that expanded SQL contains one CREATE statement in one batch and has no backslashes that could depend on SQL mode.
     /// </summary>
     private static bool DetermineIsDefinitionOnly(IReadOnlyList<string> batches)
     {
         if (batches.Count != 1)
+            return false;
+
+        if (batches[0].Contains('\\'))
             return false;
 
         var tokens = MySqlSqlLexer.Default.Lex(batches[0]);

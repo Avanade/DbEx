@@ -50,11 +50,13 @@ public class CodeGenMigrationScriptTest
         var embedded = Path.Combine(migrations, "Nested", "create.sql");
         var unembedded = Path.Combine(migrations, "Other", "create.sql");
         var databaseCreate = Path.Combine(migrations, "post.database.create.sql");
+        var prefixedDatabaseCreate = Path.Combine(migrations, "000.post.database.create.sql");
         Directory.CreateDirectory(Path.GetDirectoryName(embedded)!);
         Directory.CreateDirectory(Path.GetDirectoryName(unembedded)!);
         File.WriteAllText(embedded, string.Empty);
         File.WriteAllText(unembedded, string.Empty);
         File.WriteAllText(databaseCreate, string.Empty);
+        File.WriteAllText(prefixedDatabaseCreate, string.Empty);
 
         try
         {

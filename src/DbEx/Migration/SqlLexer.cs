@@ -157,6 +157,18 @@ public abstract class SqlLexer
     public bool IsSingleStatement(IReadOnlyList<string> tokens)
     {
         tokens.ThrowIfNull(nameof(tokens));
+        var firstStatementToken = tokens.Count > 2 && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(tokens[1], "OR", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(tokens[2], "REPLACE", StringComparison.OrdinalIgnoreCase)
+                ? 3
+                : tokens.Count > 2 && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(tokens[1], "OR", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(tokens[2], "ALTER", StringComparison.OrdinalIgnoreCase)
+                        ? 3
+                        : 1;
+        var isRoutineDefinition = tokens.Count > firstStatementToken
+            && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase)
+            && tokens[firstStatementToken] is "FUNCTION" or "PROCEDURE" or "PROC" or "TRIGGER";
         var parens = 0;
         var blocks = 0;
         var terminated = false;
@@ -172,8 +184,12 @@ public abstract class SqlLexer
                 case "(": parens++; break;
                 case ")": if (--parens < 0) return false; break;
                 case "BEGIN":
+                    if (!isRoutineDefinition) return false;
+                    blocks++;
+                    break;
                 case "CASE": blocks++; break;
                 case "END":
+                    if (!isRoutineDefinition) return false;
                     var next = i + 1 < tokens.Count ? tokens[i + 1] : null;
                     if (next is not null && IsConstructTerminator(next))
                         i++;

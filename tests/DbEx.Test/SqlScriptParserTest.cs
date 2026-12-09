@@ -135,6 +135,7 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE FUNCTION f() RETURNS int RETURN 1; GRANT EXECUTE ON FUNCTION f TO x;", false)]
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT ';' AS x\nGO\nCREATE OR REPLACE VIEW v2 AS SELECT 1", false)]
     [TestCase("DO $$ BEGIN CREATE OR REPLACE VIEW public.v AS SELECT 1 AS x; DELETE FROM public.t; END $$;", false)]
+    [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 1 AS begin; UPDATE public.counter SET n = n + 1; END;", false)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
@@ -163,9 +164,22 @@ public class SqlScriptParserTest
         }
     }
 
+    [Test]
+    public void Postgres_SearchPathAffectsSchemaFingerprint()
+    {
+        const string sql = "CREATE OR REPLACE VIEW v AS SELECT 1 AS n;";
+        using var tenantA = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test;Search Path=tenant_a"));
+        using var tenantB = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test;Search Path=tenant_b"));
+        var scriptA = PostgresSchemaScript.Create(new DatabaseMigrationScript(tenantA, sql, "test.pgsql"));
+        var scriptB = PostgresSchemaScript.Create(new DatabaseMigrationScript(tenantB, sql, "test.pgsql"));
+
+        Assert.That(tenantA.CalculateSchemaFingerprint([scriptA]), Is.Not.EqualTo(tenantB.CalculateSchemaFingerprint([scriptB])));
+    }
+
     [TestCase("CREATE PROCEDURE `p`() BEGIN DECLARE x INT; IF x THEN DELETE FROM t; END IF; END", true)]
     [TestCase("CREATE PROCEDURE `p`() BEGIN SELECT 1; END; DROP TABLE t;", false)]
     [TestCase("CREATE PROCEDURE `p`() BEGIN SELECT 1; END /*!50000 ; DROP TABLE t */", false)]
+    [TestCase(@"CREATE VIEW v AS SELECT 'a\' AS x; UPDATE counter SET n = n + 1; -- '", false)]
     public void MySql_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new MySqlMigration(new MigrationArgs(MigrationCommand.Schema, "Server=localhost;Database=DbEx.Test.NotUsed;Uid=test;Pwd=test"));

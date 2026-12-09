@@ -580,7 +580,8 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         var embeddedNames = embeddedMigrationNames.ToArray();
         return migrationsDirectory.GetFiles($"*.{scriptSuffix}", SearchOption.AllDirectories)
-            .Where(file => !file.Name.Equals($"{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase))
+            .Where(file => !file.Name.Equals($"{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase)
+                && !file.Name.EndsWith($".{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase))
             .Where(file =>
             {
                 var relativePath = Path.GetRelativePath(migrationsDirectory.FullName, file.FullName).Replace('\\', '.').Replace('/', '.');
@@ -865,7 +866,7 @@ public abstract class DatabaseMigrationBase : IDisposable
     /// </summary>
     /// <param name="scripts">The schema scripts in execution order.</param>
     /// <returns>The SHA-256 fingerprint.</returns>
-    private string CalculateSchemaFingerprint(IEnumerable<DatabaseSchemaScriptBase> scripts)
+    internal string CalculateSchemaFingerprint(IEnumerable<DatabaseSchemaScriptBase> scripts)
     {
         var content = new StringBuilder();
         void Append(string? value)
@@ -876,6 +877,7 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         Append($"DbEx.SchemaFingerprint.{SchemaFingerprintVersion}");
         Append(Provider);
+        Append(Args.ConnectionString);
         Append(SchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         foreach (var value in SchemaObjectTypes)
             Append(value);
