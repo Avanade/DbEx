@@ -139,6 +139,7 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE FUNCTION public.f() RETURNS int LANGUAGE sql RETURN public.begin(); UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 1 AS case; UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT t.case FROM public.t AS t; UPDATE public.counter SET n=n+1; END;", false)]
+    [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT CASE WHEN true THEN 1 ELSE 0 END if; UPDATE public.counter SET n=n+1; END;", false)]
     [TestCase("CREATE OR REPLACE VIEW public.v AS SELECT 'a\\'b' AS x; UPDATE public.counter SET n=n+1; -- '", false)]
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END AS n;", true)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)

@@ -174,6 +174,7 @@ public abstract class SqlLexer
         var parens = 0;
         var blocks = 0;
         var terminated = false;
+        var routineControlBlocks = new Stack<string>();
 
         for (int i = 0; i < tokens.Count; i++)
         {
@@ -200,8 +201,13 @@ public abstract class SqlLexer
                     break;
                 case "END":
                     var next = i + 1 < tokens.Count ? tokens[i + 1] : null;
-                    if (next is not null && IsConstructTerminator(next))
+                    if (isRoutineDefinition && next is not null && IsConstructTerminator(next)
+                        && routineControlBlocks.Count > 0
+                        && string.Equals(routineControlBlocks.Peek(), next, StringComparison.OrdinalIgnoreCase))
+                    {
+                        routineControlBlocks.Pop();
                         i++;
+                    }
                     else
                     {
                         if (string.Equals(next, "CASE", StringComparison.OrdinalIgnoreCase))
@@ -225,6 +231,9 @@ public abstract class SqlLexer
 
             if (isRoutineDefinition && IsRoutineBodyStatement(t))
                 routineBodyStarted = true;
+
+            if (isRoutineDefinition && routineBodyStarted && IsRoutineControlBlockOpener(tokens, i))
+                routineControlBlocks.Push(t.ToUpperInvariant());
         }
 
         return parens == 0 && blocks == 0;
@@ -320,5 +329,37 @@ public abstract class SqlLexer
     /// Identifies tokens that confirm a routine body has begun.
     /// </summary>
     private static bool IsRoutineBodyStatement(string token)
-        => token.ToUpperInvariant() is "SELECT" or "RETURN" or "DECLARE" or "EXEC" or "EXECUTE" or "INSERT" or "UPDATE" or "DELETE" or "WITH" or "IF" or "WHILE" or "LOOP" or "PERFORM" or "RAISE";
+        => token.ToUpperInvariant() is "SELECT" or "RETURN" or "DECLARE" or "EXEC" or "EXECUTE" or "INSERT" or "UPDATE" or "DELETE" or "WITH" or "IF" or "WHILE" or "LOOP" or "REPEAT" or "PERFORM" or "RAISE";
+
+    /// <summary>
+    /// Identifies a routine control construct that has a matching END terminator.
+    /// </summary>
+    private static bool IsRoutineControlBlockOpener(IReadOnlyList<string> tokens, int index)
+    {
+        var token = tokens[index].ToUpperInvariant();
+        if (token == "IF")
+            return index + 1 < tokens.Count && tokens[index + 1] != "(" && HasRoutineControlTerminator(tokens, index, "THEN");
+
+        if (token == "WHILE")
+            return HasRoutineControlTerminator(tokens, index, "DO", "LOOP");
+
+        if (token is "LOOP" or "REPEAT")
+            return index == 0 || !string.Equals(tokens[index - 1], "END", StringComparison.OrdinalIgnoreCase);
+
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether one of the specified routine control terminators appears before the next statement.
+    /// </summary>
+    private static bool HasRoutineControlTerminator(IReadOnlyList<string> tokens, int index, params string[] terminators)
+    {
+        for (var i = index + 1; i < tokens.Count && tokens[i] != ";"; i++)
+        {
+            if (terminators.Contains(tokens[i], StringComparer.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 }
