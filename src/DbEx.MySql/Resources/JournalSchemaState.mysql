@@ -1,0 +1,5 @@
+﻿SELECT `scriptname`
+FROM `{{JournalTable}}`
+WHERE `scriptname` LIKE 'DbEx:Schema:%'
+ORDER BY `schemaversionid` DESC
+LIMIT 1

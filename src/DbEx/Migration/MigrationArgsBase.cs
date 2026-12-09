@@ -171,6 +171,11 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase, OnRamp
     public bool DropSchemaObjects { get; set; }
 
     /// <summary>
+    /// Indicates whether to always execute the <see cref="MigrationCommand.Schema"/> phase instead of skipping it when its scripts are unchanged.
+    /// </summary>
+    public bool ForceSchema { get; set; }
+
+    /// <summary>
     /// Indicates to expect no changes during code-generation.
     /// </summary>
     /// <remarks>Will result in an error where changes are identified. This is useful in the likes of build pipelines to confirm that the underlying configuration and build output are in sync; and/or
@@ -322,6 +327,8 @@ public abstract class MigrationArgsBase : OnRamp.CodeGeneratorDbArgsBase, OnRamp
         EmitDotNetDateOnly = args.EmitDotNetDateOnly;
         EmitDotNetTimeOnly = args.EmitDotNetTimeOnly;
         DataResetFilterPredicate = args.DataResetFilterPredicate;
+        DropSchemaObjects = args.DropSchemaObjects;
+        ForceSchema = args.ForceSchema;
         IsVerbose = args.IsVerbose;
         ArtefactProcessed = args.ArtefactProcessed;
 

@@ -14,9 +14,8 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new PostgresSchemaScript(migrationScript);
 
-        using var sr = script.MigrationScript.GetStreamReader();
-        var sql = sr.ReadToEnd();
-        var tokens = new SqlCommandTokenizer(sql).ReadAllTokens();
+        var sql = script.ReadSqlContent();
+        var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
         {
@@ -46,12 +45,28 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
                     script.Name = script.FullyQualifiedName[(index + 1)..];
                 }
 
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(sql);
                 return script;
             }
         }
 
         script.ErrorMessage = "The SQL statement must be a valid 'CREATE' statement.";
         return script;
+    }
+
+    /// <summary>
+    /// Determines whether the <paramref name="sql"/> contains only the object definition; i.e. a single batch containing a single statement.
+    /// </summary>
+    /// <param name="sql">The SQL content.</param>
+    /// <returns><c>true</c> where definition-only; otherwise, <c>false</c>.</returns>
+    private static bool DetermineIsDefinitionOnly(string sql)
+    {
+        var batches = SqlScriptParser.SplitIntoBatches(sql);
+        if (batches.Count != 1)
+            return false;
+
+        var tokens = PostgresSqlLexer.Default.Lex(batches[0]);
+        return tokens is not null && PostgresSqlLexer.Default.IsSingleStatement(tokens);
     }
 
     /// <summary>
@@ -65,65 +80,4 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
 
     /// <inheritdoc/>
     public override string SqlCreateStatement => $"CREATE {(SupportsReplace ? "OR REPLACE " : "")}{Type.ToUpperInvariant()} \"{Schema}\".\"{Name}\"";
-
-    private class SqlCommandTokenizer(string sqlText) : SqlCommandReader(sqlText)
-    {
-        private readonly char[] delimiters = ['(', ')', ';', ',', '='];
-
-        public string[] ReadAllTokens()
-        {
-            var words = new List<string>();
-            var sb = new StringBuilder();
-
-            while (!HasReachedEnd)
-            {
-                ReadCharacter += (type, c) =>
-                {
-                    switch (type)
-                    {
-                        case CharacterType.Command:
-                            if (char.IsWhiteSpace(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                                break;
-                            }
-                            else if (delimiters.Contains(c))
-                            {
-                                if (sb.Length > 0)
-                                    words.Add(sb.ToString());
-
-                                sb.Clear();
-                            }
-
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.BracketedText:
-                        case CharacterType.QuotedString:
-                            sb.Append(c);
-                            break;
-
-                        case CharacterType.SlashStarComment:
-                        case CharacterType.DashComment:
-                        case CharacterType.CustomStatement:
-                        case CharacterType.Delimiter:
-                            break;
-
-                        default:
-                            throw new ArgumentOutOfRangeException(nameof(type), type, null);
-                    }
-                };
-
-                Parse();
-            }
-
-            if (sb.Length > 0)
-                words.Add(sb.ToString());
-
-            return [.. words];
-        }
-    }
 }

@@ -7,8 +7,9 @@
 /// <see href="https://github.com/DbUp/DbUp/blob/master/src/dbup-core/Support/TableJournal.cs">DbUp</see> to ensure consistency.
 /// <para>The <see cref="Schema"/> and <see cref="Table"/> values are used to replace the '<c>{{JournalSchema}}</c>' and '<c>{{JournalTable}}</c>' placeholders respectively.</para></remarks>
 /// <param name="migrator">The <see cref="DatabaseMigrationBase"/>.</param>
-public class DatabaseJournal(DatabaseMigrationBase migrator) : IDatabaseJournal
+public class DatabaseJournal(DatabaseMigrationBase migrator) : IDatabaseJournal, IDatabaseSchemaStateJournal
 {
+    private const string SchemaStatePrefix = "DbEx:Schema:";
     private bool _journalExists;
 
     /// <inheritdoc/>
@@ -63,5 +64,22 @@ public class DatabaseJournal(DatabaseMigrationBase migrator) : IDatabaseJournal
 
         using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalPrevious.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
         return await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).SelectQueryAsync(dr => dr.GetValue<string>("scriptname")!, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<string?> GetLatestSchemaStateAsync(CancellationToken cancellationToken = default)
+    {
+        await EnsureExistsAsync(cancellationToken).ConfigureAwait(false);
+
+        using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalSchemaState.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
+        var state = await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).ScalarAsync<string?>(cancellationToken).ConfigureAwait(false);
+        return state?[SchemaStatePrefix.Length..];
+    }
+
+    /// <inheritdoc/>
+    public Task RecordSchemaStateAsync(string state, CancellationToken cancellationToken = default)
+    {
+        var script = new DatabaseMigrationScript(Migrator, string.Empty, $"{SchemaStatePrefix}{state.ThrowIfNullOrEmpty(nameof(state))}");
+        return AuditScriptExecutionAsync(script, cancellationToken);
     }
 }

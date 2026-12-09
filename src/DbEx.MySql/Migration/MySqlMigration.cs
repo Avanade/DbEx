@@ -83,7 +83,7 @@ public class MySqlMigration : DatabaseMigrationBase
     {
         using var sr = script.GetStreamReader();
 
-        foreach (var sql in new SqlCommandSplitter().SplitScriptIntoCommands(sr.ReadToEnd()))
+        foreach (var sql in SqlScriptParser.SplitIntoBatches(sr.ReadToEnd()))
         {
             await Database.SqlStatement(ReplaceSqlRuntimeParameters(sql)).NonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

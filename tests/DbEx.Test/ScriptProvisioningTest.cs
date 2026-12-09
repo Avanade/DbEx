@@ -46,6 +46,33 @@ public class ScriptProvisioningTest
         _directory.Delete(true);
     }
 
+    [Test]
+    public async Task ForceSchema_IsAvailableInConsoleHelpAndArgsCopy()
+    {
+        var logger = new RecordingLogger();
+        var args = CreateArgs("sql", false);
+        args.Logger = logger;
+        var previousOutput = System.Console.Out;
+        using var output = new StringWriter();
+
+        try
+        {
+            System.Console.SetOut(output);
+            Assert.That(await new SqlServerMigrationConsole(args).RunAsync("--help"), Is.Zero, logger.Output);
+        }
+        finally
+        {
+            System.Console.SetOut(previousOutput);
+        }
+
+        Assert.That(output.ToString(), Does.Contain("--force-schema"));
+
+        var copy = new MigrationArgs();
+        args.ForceSchema = true;
+        copy.CopyFrom(args);
+        Assert.That(copy.ForceSchema, Is.True);
+    }
+
     [TestCase("sql", "[Sales].[Widget]")]
     [TestCase("pgsql", "\"Sales\".\"Widget\"")]
     public async Task ExternalAssembly_ExportsSelectedProviderWithYamlDefault(string provider, string identifier)

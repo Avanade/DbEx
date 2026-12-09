@@ -1,12 +1,15 @@
 ﻿namespace DbEx.Migration;
 
 /// <summary>
-/// Represents the base capabilities for the database migration orchestrator leveraging <see href="https://dbup.readthedocs.io/en/latest/">DbUp</see> (where applicable).
+/// Represents the base capabilities for the database migration orchestrator.
 /// </summary>
 public abstract class DatabaseMigrationBase : IDisposable
 {
     private const string NothingFoundText = "  ** Nothing found. **";
     private const string OnDatabaseCreateName = "post.database.create";
+    private const int SchemaFingerprintVersion = 1;
+    private const string SchemaStateInvalidated = "Invalidated";
+    private const string SchemaStateHashPrefix = "Hash:";
     private HandlebarsCodeGenerator? _dataCodeGen;
     private bool _hasInitialized = false;
 
@@ -398,6 +401,16 @@ public abstract class DatabaseMigrationBase : IDisposable
     }
 
     /// <summary>
+    /// Records that the schema scripts must run again.
+    /// </summary>
+    /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
+    private async Task InvalidateSchemaStateAsync(CancellationToken cancellationToken)
+    {
+        if (Journal is IDatabaseSchemaStateJournal schemaStateJournal)
+            await schemaStateJournal.RecordSchemaStateAsync(SchemaStateInvalidated, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Execute the <paramref name="script"/> (which may contain multiple commands).
     /// </summary>
     /// <param name="script">The <see cref="DatabaseMigrationScript"/>.</param>
@@ -533,6 +546,10 @@ public abstract class DatabaseMigrationBase : IDisposable
             Logger.LogInformation("{Content}", NothingFoundText);
             return true;
         }
+
+        var previous = new HashSet<string>(await Journal.GetExecutedScriptsAsync(cancellationToken).ConfigureAwait(false), StringComparer.Ordinal);
+        if (scripts.Any(x => x.RunAlways || !previous.Contains(x.Name)))
+            await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
 
         Logger.LogInformation("{Content}", "  Execute the embedded resources...");
         return await ExecuteScriptsAsync(scripts, true, cancellationToken).ConfigureAwait(false);
@@ -730,9 +747,41 @@ public abstract class DatabaseMigrationBase : IDisposable
             list.Add(script);
         }
 
+        var orderedSchemaScripts = list.OrderBy(x => x.SchemaOrder).ThenBy(x => x.TypeOrder).ThenBy(x => x.Schema).ThenBy(x => x.Name).ToList();
+        var unsafeScripts = orderedSchemaScripts.Where(x => !x.IsDefinitionOnly || x.ContentHash is null).Select(x => x.MigrationScript).ToList();
+        var fingerprint = unsafeScripts.Count == 0 ? CalculateSchemaFingerprint(orderedSchemaScripts) : null;
+        var schemaStateJournal = Journal as IDatabaseSchemaStateJournal;
+
+        if (Args.ForceSchema)
+            Logger.LogInformation("{Content}", "  Schema execution forced by configuration or command line.");
+        else if (Args.DropSchemaObjects)
+            Logger.LogInformation("{Content}", "  Schema execution forced because schema objects are configured to be dropped.");
+        else if (unsafeScripts.Count > 0)
+            Logger.LogInformation("{Content}", $"  Schema execution enabled because the following script(s) could not be confirmed as containing only the object definition (e.g. additional batches or statements): {string.Join(", ", unsafeScripts.Select(x => x.Name))}");
+        else if (schemaStateJournal is null)
+            Logger.LogWarning("{Content}", "  The configured journal does not support schema-state tracking; schema scripts will run every time.");
+        else
+        {
+            var lastState = await schemaStateJournal.GetLatestSchemaStateAsync(cancellationToken).ConfigureAwait(false);
+            if (string.Equals(lastState, $"{SchemaStateHashPrefix}{fingerprint}", StringComparison.Ordinal))
+            {
+                Logger.LogInformation("{Content}", "  Schema unchanged; skipped. Use --force-schema to execute.");
+                return true;
+            }
+
+            Logger.LogInformation("{Content}", lastState == SchemaStateInvalidated
+                ? "  Schema execution enabled because a previous migration, SQL execution, or schema run was incomplete."
+                : lastState == null
+                    ? "  Schema execution enabled because no successful schema fingerprint exists."
+                    : "  Schema execution enabled because the schema scripts or execution settings have changed.");
+        }
+
         // Drop all existing (in reverse order).
         Logger.LogInformation("{Content}", string.Empty);
         Logger.LogInformation("{Content}", "  Drop known schema objects...");
+
+        if (schemaStateJournal is not null)
+            await schemaStateJournal.RecordSchemaStateAsync(SchemaStateInvalidated, cancellationToken).ConfigureAwait(false);
 
         var fullDrop = Args.DropSchemaObjects;
         if (!fullDrop && MustDropSchemaObjectTypes.Length > 0)
@@ -758,7 +807,7 @@ public abstract class DatabaseMigrationBase : IDisposable
         ss.Clear();
         Logger.LogInformation("{Content}", string.Empty);
         Logger.LogInformation("{Content}", "  Create (or replace) known schema objects...");
-        foreach (var sor in list.OrderBy(x => x.SchemaOrder).ThenBy(x => x.TypeOrder).ThenBy(x => x.Schema).ThenBy(x => x.Name))
+        foreach (var sor in orderedSchemaScripts)
         {
             var migrationScript = sor.MigrationScript;
             migrationScript.GroupOrder = i++;
@@ -767,7 +816,52 @@ public abstract class DatabaseMigrationBase : IDisposable
             ss.Add(migrationScript);
         }
 
-        return await ExecuteScriptsAsync(ss, true, cancellationToken).ConfigureAwait(false);
+        if (!await ExecuteScriptsAsync(ss, true, cancellationToken).ConfigureAwait(false))
+            return false;
+
+        if (schemaStateJournal is not null && fingerprint is not null)
+            await schemaStateJournal.RecordSchemaStateAsync($"{SchemaStateHashPrefix}{fingerprint}", cancellationToken).ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Calculates the fingerprint for the ordered schema scripts and settings that affect their execution.
+    /// </summary>
+    /// <param name="scripts">The schema scripts in execution order.</param>
+    /// <returns>The SHA-256 fingerprint.</returns>
+    private string CalculateSchemaFingerprint(IEnumerable<DatabaseSchemaScriptBase> scripts)
+    {
+        var content = new StringBuilder();
+        void Append(string? value)
+        {
+            value ??= string.Empty;
+            content.Append(value.Length).Append(':').Append(value);
+        }
+
+        Append($"DbEx.SchemaFingerprint.{SchemaFingerprintVersion}");
+        Append(Provider);
+        Append(SchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in SchemaObjectTypes)
+            Append(value);
+
+        Append(MustDropSchemaObjectTypes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in MustDropSchemaObjectTypes)
+            Append(value);
+
+        Append(Args.SchemaOrder.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var value in Args.SchemaOrder)
+            Append(value);
+
+        var orderedScripts = scripts.ToList();
+        Append(orderedScripts.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var schemaScript in orderedScripts)
+        {
+            Append(schemaScript.MigrationScript.Name);
+            Append(schemaScript.ContentHash);
+        }
+
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(content.ToString())));
     }
 
     /// <summary>
@@ -1108,6 +1202,8 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         if (statements.Length >= 1000)
             throw new ArgumentException("A maximum of 999 SQL statements may be executed at one-time.", nameof(statements));
+
+        await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
 
         for (int i = 0; i < statements.Length; i++)
         {

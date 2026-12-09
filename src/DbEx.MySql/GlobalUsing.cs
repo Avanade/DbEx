@@ -2,7 +2,6 @@
 global using DbEx.DbSchema;
 global using DbEx.Migration;
 global using DbEx.MySql.Migration;
-global using DbUp.Support;
 global using Microsoft.Extensions.Logging;
 global using MySql.Data.MySqlClient;
 global using System;

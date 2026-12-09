@@ -242,6 +242,68 @@ namespace DbEx.Test
         }
 
         [Test]
+        public async Task SchemaHash_SkipsUnchangedPhaseAndRunsAfterExecute()
+        {
+            var csb = new SqlConnectionStringBuilder(UnitTest.GetConfig("DbEx_").GetConnectionString("ConsoleDb"))
+            {
+                InitialCatalog = $"DbEx.SchemaHash.{Guid.NewGuid():N}"
+            };
+            var cs = csb.ConnectionString;
+            var logger = UnitTest.GetLogger<SqlServerMigrationTest>();
+
+            try
+            {
+                var setupCommand = MigrationCommand.Drop | MigrationCommand.Create | MigrationCommand.Migrate | MigrationCommand.Schema;
+                var allArgs = new MigrationArgs(setupCommand, cs) { Logger = logger }
+                    .AddAssembly(typeof(Console.Program))
+                    .IncludeExtendedSchemaScripts();
+                using (var setup = new SqlServerMigration(allArgs))
+                    Assert.That(await setup.MigrateAsync().ConfigureAwait(false), Is.True);
+
+                MigrationArgs CreateSchemaArgs() => new MigrationArgs(MigrationCommand.Schema, cs) { Logger = logger }
+                    .AddAssembly(typeof(Console.Program))
+                    .IncludeExtendedSchemaScripts();
+
+                using (var first = new SqlServerMigration(CreateSchemaArgs()))
+                {
+                    var (success, output) = await first.MigrateAndLogAsync().ConfigureAwait(false);
+                    Assert.That(success, Is.True, output);
+                    Assert.That(output, Does.Contain("Schema unchanged; skipped."));
+                }
+
+                var executeArgs = new MigrationArgs(MigrationCommand.Execute, cs)
+                {
+                    Logger = logger,
+                    ExecuteStatements = [">SELECT 1"]
+                };
+                using (var execute = new SqlServerMigration(executeArgs))
+                {
+                    var (success, output) = await execute.MigrateAndLogAsync().ConfigureAwait(false);
+                    Assert.That(success, Is.True, output);
+                }
+
+                using (var afterExecute = new SqlServerMigration(CreateSchemaArgs()))
+                {
+                    var (success, output) = await afterExecute.MigrateAndLogAsync().ConfigureAwait(false);
+                    Assert.That(success, Is.True, output);
+                    Assert.That(output, Does.Contain("previous migration, SQL execution, or schema run was incomplete"));
+                }
+
+                using (var final = new SqlServerMigration(CreateSchemaArgs()))
+                {
+                    var (success, output) = await final.MigrateAndLogAsync().ConfigureAwait(false);
+                    Assert.That(success, Is.True, output);
+                    Assert.That(output, Does.Contain("Schema unchanged; skipped."));
+                }
+            }
+            finally
+            {
+                using var drop = new SqlServerMigration(new MigrationArgs(MigrationCommand.Drop, cs) { Logger = logger });
+                await drop.MigrateAsync().ConfigureAwait(false);
+            }
+        }
+
+        [Test]
         public async Task C110_Throw_Exceptions()
         {
             var (cs, l, m) = await CreateConsoleDb().ConfigureAwait(false);

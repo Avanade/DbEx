@@ -74,6 +74,32 @@ public abstract class DatabaseSchemaScriptBase(DatabaseMigrationScript migration
     public bool SupportsReplace { get; protected set; }
 
     /// <summary>
+    /// Indicates whether the script contains only the single object definition (i.e. no additional batches or statements with potential side-effects).
+    /// </summary>
+    /// <remarks>Defaults to <c>false</c>; a provider must positively confirm. Only where all schema scripts are definition-only can the <see cref="MigrationCommand.Schema"/> phase be skipped when unchanged.</remarks>
+    public bool IsDefinitionOnly { get; protected set; }
+
+    /// <summary>
+    /// Gets the SHA-256 hash of the SQL content (after runtime parameter replacement and line-ending normalization) as read by <see cref="ReadSqlContent"/>.
+    /// </summary>
+    /// <remarks>Where <c>null</c> the <see cref="MigrationCommand.Schema"/> phase can not be skipped.</remarks>
+    public string? ContentHash { get; private set; }
+
+    /// <summary>
+    /// Reads the SQL content from the <see cref="MigrationScript"/> and computes the corresponding <see cref="ContentHash"/>.
+    /// </summary>
+    /// <returns>The SQL content.</returns>
+    /// <remarks>Only the <see cref="ContentHash"/> is retained; the content itself is not to minimize memory usage.</remarks>
+    protected string ReadSqlContent()
+    {
+        using var sr = MigrationScript.GetStreamReader();
+        var sql = sr.ReadToEnd();
+        var normalized = MigrationScript.DatabaseMigration.ReplaceSqlRuntimeParameters(sql).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        return sql;
+    }
+
+    /// <summary>
     /// Gets the corresponding SQL drop statement for the underlying <see cref="Type"/> and <see cref="Name"/>.
     /// </summary>
     public abstract string SqlDropStatement { get; }
