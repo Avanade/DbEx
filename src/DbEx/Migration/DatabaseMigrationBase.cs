@@ -589,7 +589,11 @@ public abstract class DatabaseMigrationBase : IDisposable
                 var normalizedDirectory = string.IsNullOrEmpty(relativeDirectory)
                     ? string.Empty
                     : string.Join('.', relativeDirectory.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)
-                        .Select(segment => segment.Replace(' ', '_').Replace('-', '_'))) + ".";
+                        .Select(segment =>
+                        {
+                            var normalized = segment.Replace(' ', '_').Replace('-', '_');
+                            return normalized.Length > 0 && char.IsDigit(normalized[0]) ? $"_{normalized}" : normalized;
+                        })) + ".";
                 var resourceSuffix = $".{migrationsNamespace}.{normalizedDirectory}{Path.GetFileName(relativePath)}";
                 return !embeddedNames.Any(name => name.EndsWith(resourceSuffix, StringComparison.InvariantCultureIgnoreCase));
             })

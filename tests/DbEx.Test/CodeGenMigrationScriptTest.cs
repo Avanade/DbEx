@@ -51,16 +51,19 @@ public class CodeGenMigrationScriptTest
         var unembedded = Path.Combine(migrations, "Other", "create.sql");
         var hyphenatedDirectory = Path.Combine(migrations, "Release-1", "create.sql");
         var spacedDirectory = Path.Combine(migrations, "My Folder", "another-script.sql");
+        var numericDirectory = Path.Combine(migrations, "2026", "create.sql");
         var databaseCreate = Path.Combine(migrations, "post.database.create.sql");
         var prefixedDatabaseCreate = Path.Combine(migrations, "000.post.database.create.sql");
         Directory.CreateDirectory(Path.GetDirectoryName(embedded)!);
         Directory.CreateDirectory(Path.GetDirectoryName(unembedded)!);
         Directory.CreateDirectory(Path.GetDirectoryName(hyphenatedDirectory)!);
         Directory.CreateDirectory(Path.GetDirectoryName(spacedDirectory)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(numericDirectory)!);
         File.WriteAllText(embedded, string.Empty);
         File.WriteAllText(unembedded, string.Empty);
         File.WriteAllText(hyphenatedDirectory, string.Empty);
         File.WriteAllText(spacedDirectory, string.Empty);
+        File.WriteAllText(numericDirectory, string.Empty);
         File.WriteAllText(databaseCreate, string.Empty);
         File.WriteAllText(prefixedDatabaseCreate, string.Empty);
 
@@ -73,7 +76,8 @@ public class CodeGenMigrationScriptTest
                 [
                     "Some.Migrations.Nested.create.sql",
                     "Some.Migrations.Release_1.create.sql",
-                    "Some.Migrations.My_Folder.another-script.sql"
+                    "Some.Migrations.My_Folder.another-script.sql",
+                    "Some.Migrations._2026.create.sql"
                 ]);
 
             Assert.That(result, Has.Count.EqualTo(1), string.Join(Environment.NewLine, result.ConvertAll(x => x.FullName)));
