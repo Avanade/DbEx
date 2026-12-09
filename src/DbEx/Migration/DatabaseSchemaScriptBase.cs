@@ -80,7 +80,7 @@ public abstract class DatabaseSchemaScriptBase(DatabaseMigrationScript migration
     public bool IsDefinitionOnly { get; protected set; }
 
     /// <summary>
-    /// Gets the SHA-256 hash of the SQL content (after runtime parameter replacement and line-ending normalization) as read by <see cref="ReadSqlContent"/>.
+    /// Gets the SHA-256 hash of the executable SQL batches after runtime parameter replacement, preserving line endings within each batch.
     /// </summary>
     /// <remarks>Where <c>null</c> the <see cref="MigrationCommand.Schema"/> phase can not be skipped.</remarks>
     public string? ContentHash { get; private set; }
@@ -90,12 +90,20 @@ public abstract class DatabaseSchemaScriptBase(DatabaseMigrationScript migration
     /// </summary>
     /// <returns>The SQL content.</returns>
     /// <remarks>Only the <see cref="ContentHash"/> is retained; the content itself is not to minimize memory usage.</remarks>
-    protected string ReadSqlContent()
+    protected string ReadSqlContent() => ReadSqlContent(out _);
+
+    /// <summary>
+    /// Reads the original SQL for object discovery and provides the expanded batches for structural analysis.
+    /// </summary>
+    /// <param name="expandedBatches">The SQL batches with runtime parameters substituted in execution order.</param>
+    /// <returns>The original SQL content.</returns>
+    protected string ReadSqlContent(out IReadOnlyList<string> expandedBatches)
     {
         using var sr = MigrationScript.GetStreamReader();
         var sql = sr.ReadToEnd();
-        var normalized = MigrationScript.DatabaseMigration.ReplaceSqlRuntimeParameters(sql).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        var migration = MigrationScript.DatabaseMigration;
+        expandedBatches = SqlScriptParser.SplitIntoBatches(sql).Select(migration.ReplaceSqlRuntimeParameters).ToArray();
+        ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(expandedBatches)));
         return sql;
     }
 

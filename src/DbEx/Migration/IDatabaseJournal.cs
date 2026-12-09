@@ -42,7 +42,7 @@ public interface IDatabaseJournal
 public interface IDatabaseSchemaStateJournal
 {
     /// <summary>
-    /// Gets the most recently recorded DbEx schema state, or <see langword="null"/> when none exists.
+    /// Gets the most recently recorded DbEx schema state, or <see langword="null"/> when none exists, without creating the journal.
     /// </summary>
     Task<string?> GetLatestSchemaStateAsync(CancellationToken cancellationToken = default);
 

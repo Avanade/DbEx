@@ -37,8 +37,40 @@ public class CodeGenMigrationScriptTest
     [Test]
     public void IsMigrationScriptPath_NoOutputDirectory()
     {
-        using var migrator = new TestMigration(MigrationCommand.CodeGen, new RecordingLogger(), null);
+        using var migrator = new TestMigration(MigrationCommand.CodeGen, new RecordingLogger());
+        migrator.Args.OutputDirectory = null;
         Assert.That(migrator.IsMigration(Path.Combine(Path.GetTempPath(), "Migrations", "x.sql")), Is.False);
+    }
+
+    [Test]
+    public void GetUnembeddedMigrationScripts_FindsFilesWithoutMatchingEmbeddedResourcePath()
+    {
+        var root = new DirectoryInfo(Path.Combine(Path.GetTempPath(), $"DbEx-{Guid.NewGuid():N}"));
+        var migrations = Path.Combine(root.FullName, "Migrations");
+        var embedded = Path.Combine(migrations, "Nested", "create.sql");
+        var unembedded = Path.Combine(migrations, "Other", "create.sql");
+        var databaseCreate = Path.Combine(migrations, "post.database.create.sql");
+        Directory.CreateDirectory(Path.GetDirectoryName(embedded)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(unembedded)!);
+        File.WriteAllText(embedded, string.Empty);
+        File.WriteAllText(unembedded, string.Empty);
+        File.WriteAllText(databaseCreate, string.Empty);
+
+        try
+        {
+            var result = DatabaseMigrationBase.GetUnembeddedMigrationScripts(
+                root,
+                "Migrations",
+                "sql",
+                ["Some.Migrations.Nested.create.sql"]);
+
+            Assert.That(result, Has.Count.EqualTo(1));
+            Assert.That(result[0].FullName, Is.EqualTo(unembedded));
+        }
+        finally
+        {
+            Directory.Delete(root.FullName, true);
+        }
     }
 
     [Test]

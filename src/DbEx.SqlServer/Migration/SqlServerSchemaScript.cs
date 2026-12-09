@@ -1,17 +1,13 @@
-﻿namespace DbEx.SqlServer.Migration;
+﻿using Microsoft.SqlServer.TransactSql.ScriptDom;
+using System.IO;
+
+namespace DbEx.SqlServer.Migration;
 
 /// <summary>
 /// Provides the SQL Server database schema script functionality.
 /// </summary>
 public class SqlServerSchemaScript : DatabaseSchemaScriptBase
 {
-    private static readonly string[] _moduleTypes = ["PROCEDURE", "PROC", "FUNCTION", "VIEW", "TRIGGER"];
-    private static readonly HashSet<string> _statementKeywords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "ALTER", "BACKUP", "BEGIN", "BULK", "CREATE", "DBCC", "DECLARE", "DELETE", "DENY", "DISABLE", "DROP", "ENABLE", "EXEC", "EXECUTE", "GOTO", "GRANT", "IF", "INSERT",
-        "MERGE", "PRINT", "RAISERROR", "RESTORE", "RETURN", "REVOKE", "SELECT", "SET", "THROW", "TRUNCATE", "UPDATE", "USE", "WAITFOR", "WHILE"
-    };
-
     /// <summary>
     /// Creates the <see cref="SqlServerSchemaScript"/> from the <see cref="DatabaseMigrationScript"/>.
     /// </summary>
@@ -21,7 +17,7 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new SqlServerSchemaScript(migrationScript);
 
-        var sql = script.ReadSqlContent();
+        var sql = script.ReadSqlContent(out var expandedBatches);
         var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
@@ -52,7 +48,7 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
                     script.Name = script.FullyQualifiedName[(index + 1)..];
                 }
 
-                script.IsDefinitionOnly = DetermineIsDefinitionOnly(sql, script.Type);
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(expandedBatches);
                 return script;
             }
         }
@@ -62,66 +58,36 @@ public class SqlServerSchemaScript : DatabaseSchemaScriptBase
     }
 
     /// <summary>
-    /// Determines whether the <paramref name="sql"/> contains only the object definition.
+    /// Checks that the expanded batches contain one object definition, allowing separate SET-only batches.
     /// </summary>
-    /// <param name="sql">The SQL content.</param>
-    /// <param name="type">The object type.</param>
-    /// <returns><c>true</c> where definition-only; otherwise, <c>false</c>.</returns>
-    /// <remarks>Batches (<c>GO</c> separated) containing only <c>SET option ON|OFF</c> statements are ignored as they have no persistent side-effect. For modules (procedure, function, view, trigger) SQL Server requires the
-    /// <c>CREATE</c> to be the only statement in the batch, with all remaining batch content being the module body. Other types (e.g. <c>TYPE</c>) can not contain any further statement keywords.</remarks>
-    private static bool DetermineIsDefinitionOnly(string sql, string type)
+    private static bool DetermineIsDefinitionOnly(IEnumerable<string> batches)
     {
-        var batches = SqlScriptParser.SplitIntoBatches(sql)
-            .Select(x => SqlScriptParser.Tokenize(x).Select(TrimToken).Where(t => t.Length > 0).ToArray())
-            .Where(x => x.Length > 0 && !IsSetOptionsOnly(x))
-            .ToArray();
-
-        if (batches.Length != 1)
-            return false;
-
-        if (_moduleTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-            return true;
-
-        var tokens = batches[0];
-        return string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && !tokens.Skip(1).Any(_statementKeywords.Contains);
-    }
-
-    /// <summary>
-    /// Determines whether the batch <paramref name="tokens"/> contain only <c>SET option[, option] ON|OFF</c> statements.
-    /// </summary>
-    /// <param name="tokens">The batch tokens.</param>
-    /// <returns><c>true</c> where only set options; otherwise, <c>false</c>.</returns>
-    private static bool IsSetOptionsOnly(string[] tokens)
-    {
-        int i = 0;
-        while (i < tokens.Length)
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
+        var foundDefinition = false;
+        foreach (var batch in batches)
         {
-            if (!string.Equals(tokens[i++], "SET", StringComparison.OrdinalIgnoreCase))
+            using var reader = new StringReader(batch);
+            if (parser.Parse(reader, out var errors) is not TSqlScript script || errors.Count != 0 || script.Batches.Count > 1
+                || script.ScriptTokenStream.Any(x => x.TokenType == TSqlTokenType.Go))
                 return false;
 
-            var options = 0;
-            while (i < tokens.Length && !string.Equals(tokens[i], "ON", StringComparison.OrdinalIgnoreCase) && !string.Equals(tokens[i], "OFF", StringComparison.OrdinalIgnoreCase))
-            {
-                if (_statementKeywords.Contains(tokens[i]) || !tokens[i].All(c => char.IsLetterOrDigit(c) || c == '_'))
-                    return false;
+            if (script.Batches.Count == 0)
+                continue;
 
-                options++;
-                i++;
-            }
+            var statements = script.Batches[0].Statements;
+            if (statements.All(x => x is SetOnOffStatement))
+                continue;
 
-            if (options == 0 || i++ >= tokens.Length)
+            if (foundDefinition || statements.Count != 1 || statements[0] is not (CreateViewStatement or CreateOrAlterViewStatement
+                or CreateProcedureStatement or CreateOrAlterProcedureStatement or CreateFunctionStatement or CreateOrAlterFunctionStatement
+                or CreateTriggerStatement or CreateOrAlterTriggerStatement or CreateTypeStatement))
                 return false;
+
+            foundDefinition = true;
         }
 
-        return true;
+        return foundDefinition;
     }
-
-    /// <summary>
-    /// Trims the leading/trailing delimiter characters that the tokenizer attaches to a token.
-    /// </summary>
-    /// <param name="token">The token.</param>
-    /// <returns>The trimmed token.</returns>
-    private static string TrimToken(string token) => token.Trim('(', ')', ';', ',', '=');
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlServerSchemaScript"/> class.

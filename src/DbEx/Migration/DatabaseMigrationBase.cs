@@ -541,6 +541,20 @@ public abstract class DatabaseMigrationBase : IDisposable
             AddScript(scripts, s.Assembly, s.Name);
         }
 
+        var unembeddedScripts = GetUnembeddedMigrationScripts(Args.OutputDirectory, MigrationsNamespace, SchemaConfig.ScriptSuffix, scripts.Select(x => x.Name));
+        if (unembeddedScripts.Count > 0)
+        {
+            Logger.LogError("{Content}", $"  Found {unembeddedScripts.Count} migration script(s) on disk that are not embedded and will not be applied:");
+            foreach (var script in unembeddedScripts)
+            {
+                Logger.LogError("{Content}", $"    {script.FullName}");
+            }
+
+            Logger.LogError("{Content}", "  Rebuild the project and ensure the migration script(s) are included as embedded resources.");
+            Logger.LogInformation("{Content}", string.Empty);
+            return false;
+        }
+
         if (scripts.Count == 0)
         {
             Logger.LogInformation("{Content}", NothingFoundText);
@@ -553,6 +567,27 @@ public abstract class DatabaseMigrationBase : IDisposable
 
         Logger.LogInformation("{Content}", "  Execute the embedded resources...");
         return await ExecuteScriptsAsync(scripts, true, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static List<FileInfo> GetUnembeddedMigrationScripts(DirectoryInfo? outputDirectory, string migrationsNamespace, string scriptSuffix, IEnumerable<string> embeddedMigrationNames)
+    {
+        if (outputDirectory is null)
+            return [];
+
+        var migrationsDirectory = new DirectoryInfo(Path.Combine(outputDirectory.FullName, migrationsNamespace));
+        if (!migrationsDirectory.Exists)
+            return [];
+
+        var embeddedNames = embeddedMigrationNames.ToArray();
+        return migrationsDirectory.GetFiles($"*.{scriptSuffix}", SearchOption.AllDirectories)
+            .Where(file => !file.Name.Equals($"{OnDatabaseCreateName}.{scriptSuffix}", StringComparison.InvariantCultureIgnoreCase))
+            .Where(file =>
+            {
+                var relativePath = Path.GetRelativePath(migrationsDirectory.FullName, file.FullName).Replace('\\', '.').Replace('/', '.');
+                var resourceSuffix = $".{migrationsNamespace}.{relativePath}";
+                return !embeddedNames.Any(name => name.EndsWith(resourceSuffix, StringComparison.InvariantCultureIgnoreCase));
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -1203,7 +1238,8 @@ public abstract class DatabaseMigrationBase : IDisposable
         if (statements.Length >= 1000)
             throw new ArgumentException("A maximum of 999 SQL statements may be executed at one-time.", nameof(statements));
 
-        await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
+        if (Journal is IDatabaseSchemaStateJournal schemaStateJournal && (await schemaStateJournal.GetLatestSchemaStateAsync(cancellationToken).ConfigureAwait(false))?.StartsWith(SchemaStateHashPrefix, StringComparison.Ordinal) == true)
+            await InvalidateSchemaStateAsync(cancellationToken).ConfigureAwait(false);
 
         for (int i = 0; i < statements.Length; i++)
         {

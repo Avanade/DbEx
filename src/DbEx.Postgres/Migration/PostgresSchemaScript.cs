@@ -14,7 +14,7 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new PostgresSchemaScript(migrationScript);
 
-        var sql = script.ReadSqlContent();
+        var sql = script.ReadSqlContent(out var expandedBatches);
         var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
@@ -45,7 +45,7 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
                     script.Name = script.FullyQualifiedName[(index + 1)..];
                 }
 
-                script.IsDefinitionOnly = DetermineIsDefinitionOnly(sql);
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(expandedBatches);
                 return script;
             }
         }
@@ -55,18 +55,15 @@ public class PostgresSchemaScript : DatabaseSchemaScriptBase
     }
 
     /// <summary>
-    /// Determines whether the <paramref name="sql"/> contains only the object definition; i.e. a single batch containing a single statement.
+    /// Checks that the expanded SQL contains one CREATE statement in one batch.
     /// </summary>
-    /// <param name="sql">The SQL content.</param>
-    /// <returns><c>true</c> where definition-only; otherwise, <c>false</c>.</returns>
-    private static bool DetermineIsDefinitionOnly(string sql)
+    private static bool DetermineIsDefinitionOnly(IReadOnlyList<string> batches)
     {
-        var batches = SqlScriptParser.SplitIntoBatches(sql);
         if (batches.Count != 1)
             return false;
 
         var tokens = PostgresSqlLexer.Default.Lex(batches[0]);
-        return tokens is not null && PostgresSqlLexer.Default.IsSingleStatement(tokens);
+        return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && PostgresSqlLexer.Default.IsSingleStatement(tokens);
     }
 
     /// <summary>

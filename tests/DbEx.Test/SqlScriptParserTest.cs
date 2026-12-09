@@ -114,6 +114,10 @@ public class SqlScriptParserTest
     [TestCase("CREATE PROCEDURE [dbo].[p] AS SELECT 1\nGO\nGRANT EXECUTE ON [dbo].[p] TO [x]", false)]
     [TestCase("CREATE TYPE [dbo].[t] AS TABLE ([id] INT)", true)]
     [TestCase("CREATE TYPE [dbo].[t] AS TABLE ([id] INT) GRANT EXECUTE ON TYPE::[dbo].[t] TO [x]", false)]
+    [TestCase("CREATE OR ALTER VIEW dbo.v AS SELECT 1 AS x; GRANT SELECT ON dbo.v TO reader;", false)]
+    [TestCase("CREATE OR ALTER VIEW dbo.v AS SELECT 1 AS x GRANT SELECT ON dbo.v TO reader;", false)]
+    [TestCase("CREATE TYPE [dbo].[IdType] FROM INT; CHECKPOINT;", false)]
+    [TestCase("CREATE VIEW [dbo].[v] AS SELECT ';' AS x; -- trailing comment", true)]
     [TestCase("SET NOCOUNT ON; DELETE FROM x\nGO\nCREATE VIEW [dbo].[v] AS SELECT 1", false)]
     public void SqlServer_IsDefinitionOnly(string sql, bool expected)
     {
@@ -130,10 +134,33 @@ public class SqlScriptParserTest
     [TestCase("CREATE OR REPLACE FUNCTION \"public\".\"f\"() RETURNS int LANGUAGE plpgsql AS $$ BEGIN DROP TABLE t; RETURN 1; END; $$;", true)]
     [TestCase("CREATE OR REPLACE FUNCTION f() RETURNS int RETURN 1; GRANT EXECUTE ON FUNCTION f TO x;", false)]
     [TestCase("CREATE OR REPLACE VIEW v AS SELECT ';' AS x\nGO\nCREATE OR REPLACE VIEW v2 AS SELECT 1", false)]
+    [TestCase("DO $$ BEGIN CREATE OR REPLACE VIEW public.v AS SELECT 1 AS x; DELETE FROM public.t; END $$;", false)]
     public void Postgres_IsDefinitionOnly(string sql, bool expected)
     {
         using var m = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
         Assert.That(PostgresSchemaScript.Create(new DatabaseMigrationScript(m, sql, "test.sql")).IsDefinitionOnly, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void Postgres_ExpandedParametersAreAnalyzedAndHashed()
+    {
+        using var m = new PostgresMigration(new MigrationArgs(MigrationCommand.Schema, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
+        const string sql = "CREATE OR REPLACE VIEW v AS SELECT '{{Literal}}' AS x{{AfterDefinition}}";
+
+        m.Args.Parameters["Literal"] = "a\r\nb";
+        m.Args.Parameters["AfterDefinition"] = ";";
+        var crlf = PostgresSchemaScript.Create(new DatabaseMigrationScript(m, sql, "test.pgsql"));
+        m.Args.Parameters["Literal"] = "a\nb";
+        var lf = PostgresSchemaScript.Create(new DatabaseMigrationScript(m, sql, "test.pgsql"));
+        m.Args.Parameters["AfterDefinition"] = "; UPDATE public.counter SET n = n + 1;";
+        var withUpdate = PostgresSchemaScript.Create(new DatabaseMigrationScript(m, sql, "test.pgsql"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(crlf.IsDefinitionOnly && lf.IsDefinitionOnly, Is.True);
+            Assert.That(crlf.ContentHash, Is.Not.EqualTo(lf.ContentHash));
+            Assert.That(withUpdate.IsDefinitionOnly, Is.False);
+        }
     }
 
     [TestCase("CREATE PROCEDURE `p`() BEGIN DECLARE x INT; IF x THEN DELETE FROM t; END IF; END", true)]

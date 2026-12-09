@@ -29,20 +29,28 @@ public class DatabaseJournal(DatabaseMigrationBase migrator) : IDatabaseJournal,
         if (_journalExists)
             return;
 
-        using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalExists.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
-        var exists = await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).ScalarAsync<object?>(cancellationToken).ConfigureAwait(false);
-        if (exists != null)
-        {
-            _journalExists = true;
+        if (await ExistsAsync(cancellationToken).ConfigureAwait(false))
             return;
-        }
 
-        using var sr2 = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalCreate.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
-        await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr2.ReadToEnd())).NonQueryAsync(cancellationToken).ConfigureAwait(false);
+        using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalCreate.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
+        await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).NonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         Migrator.Logger.LogInformation("    *Journal table did not exist within the database and was automatically created.");
 
         _journalExists = true;
+    }
+
+    /// <summary>
+    /// Checks for the journal without creating it.
+    /// </summary>
+    private async Task<bool> ExistsAsync(CancellationToken cancellationToken)
+    {
+        if (_journalExists)
+            return true;
+
+        using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalExists.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
+        var exists = await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).ScalarAsync<object?>(cancellationToken).ConfigureAwait(false);
+        return _journalExists = exists is not null;
     }
 
     /// <inheritdoc/>
@@ -69,7 +77,8 @@ public class DatabaseJournal(DatabaseMigrationBase migrator) : IDatabaseJournal,
     /// <inheritdoc/>
     public async Task<string?> GetLatestSchemaStateAsync(CancellationToken cancellationToken = default)
     {
-        await EnsureExistsAsync(cancellationToken).ConfigureAwait(false);
+        if (!await ExistsAsync(cancellationToken).ConfigureAwait(false))
+            return null;
 
         using var sr = DatabaseMigrationBase.GetRequiredResourcesStreamReader($"JournalSchemaState.{Migrator.SchemaConfig.ScriptSuffix}", [.. Migrator.ArtefactResourceAssemblies])!;
         var state = await Migrator.Database.SqlStatement(Migrator.ReplaceSqlRuntimeParameters(sr.ReadToEnd())).ScalarAsync<string?>(cancellationToken).ConfigureAwait(false);

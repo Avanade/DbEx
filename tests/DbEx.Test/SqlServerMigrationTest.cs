@@ -391,6 +391,33 @@ namespace DbEx.Test
         }
 
         [Test]
+        public async Task Execute_OnlyInvalidatesAnExistingSchemaFingerprint()
+        {
+            var cs = new SqlConnectionStringBuilder(UnitTest.GetConfig("DbEx_").GetConnectionString("ConsoleDb")) { InitialCatalog = "tempdb" }.ConnectionString;
+            using var db = new SqlServerDatabase(() => new SqlConnection(cs));
+            var table = $"SchemaVersions_{Guid.NewGuid():N}";
+            var args = new MigrationArgs(MigrationCommand.Execute, cs) { Logger = UnitTest.GetLogger<SqlServerMigrationTest>() };
+            args.Parameters[MigrationArgs.JournalTableParamName] = table;
+            using var migration = new SqlServerMigration(args);
+            var journal = (IDatabaseSchemaStateJournal)migration.Journal;
+
+            try
+            {
+                Assert.IsTrue(await migration.ExecuteSqlStatementsAsync([">SELECT 1"]).ConfigureAwait(false));
+                Assert.IsNull(await journal.GetLatestSchemaStateAsync().ConfigureAwait(false));
+                Assert.IsNull(await db.SqlStatement($"SELECT OBJECT_ID(N'dbo.{table}', N'U')").ScalarAsync<int?>().ConfigureAwait(false));
+
+                await journal.RecordSchemaStateAsync("Hash:Previous").ConfigureAwait(false);
+                Assert.IsTrue(await migration.ExecuteSqlStatementsAsync([">SELECT 1"]).ConfigureAwait(false));
+                Assert.AreEqual("Invalidated", await journal.GetLatestSchemaStateAsync().ConfigureAwait(false));
+            }
+            finally
+            {
+                await db.SqlStatement($"DROP TABLE IF EXISTS [dbo].[{table}]").NonQueryAsync().ConfigureAwait(false);
+            }
+        }
+
+        [Test]
         public async Task B100_Execute_Console_Success()
         {
             var c = await CreateConsoleDb().ConfigureAwait(false);

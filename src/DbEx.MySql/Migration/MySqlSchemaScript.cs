@@ -14,7 +14,7 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
     {
         var script = new MySqlSchemaScript(migrationScript);
 
-        var sql = script.ReadSqlContent();
+        var sql = script.ReadSqlContent(out var expandedBatches);
         var tokens = SqlScriptParser.Tokenize(sql);
 
         for (int i = 0; i < tokens.Length; i++)
@@ -27,7 +27,7 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
                 script.Type = tokens[i + 1];
                 script.FullyQualifiedName = tokens[i + 2];
                 script.Name = script.FullyQualifiedName;
-                script.IsDefinitionOnly = DetermineIsDefinitionOnly(sql);
+                script.IsDefinitionOnly = DetermineIsDefinitionOnly(expandedBatches);
                 return script;
             }
         }
@@ -37,18 +37,15 @@ public class MySqlSchemaScript : DatabaseSchemaScriptBase
     }
 
     /// <summary>
-    /// Determines whether the <paramref name="sql"/> contains only the object definition; i.e. a single batch containing a single statement.
+    /// Checks that the expanded SQL contains one CREATE statement in one batch.
     /// </summary>
-    /// <param name="sql">The SQL content.</param>
-    /// <returns><c>true</c> where definition-only; otherwise, <c>false</c>.</returns>
-    private static bool DetermineIsDefinitionOnly(string sql)
+    private static bool DetermineIsDefinitionOnly(IReadOnlyList<string> batches)
     {
-        var batches = SqlScriptParser.SplitIntoBatches(sql);
         if (batches.Count != 1)
             return false;
 
         var tokens = MySqlSqlLexer.Default.Lex(batches[0]);
-        return tokens is not null && MySqlSqlLexer.Default.IsSingleStatement(tokens);
+        return tokens is { Count: > 0 } && string.Equals(tokens[0], "CREATE", StringComparison.OrdinalIgnoreCase) && MySqlSqlLexer.Default.IsSingleStatement(tokens);
     }
 
     /// <summary>
