@@ -2,6 +2,9 @@
 
 Represents the **NuGet** versions.
 
+## v3.6.2
+- *Fixed:* PostgreSQL schema generation now formats `NUMERIC` columns correctly when precision or scale is omitted.
+
 ## v3.6.1
 - *Security:* Updated `YamlDotNet` to `18.1.2` and `OnRamp` to `2.5.1` to address [CVE-2026-142212](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).
 

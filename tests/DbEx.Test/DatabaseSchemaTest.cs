@@ -31,6 +31,20 @@ namespace DbEx.Test
             Assert.AreEqual("crm_orders", postgres.SchemaConfig.ToDatabaseIdentifier("CRMOrders"));
         }
 
+        [TestCase(null, null, "NUMERIC")]
+        [TestCase(10ul, null, "NUMERIC(10)")]
+        [TestCase(10ul, 0ul, "NUMERIC(10, 0)")]
+        [TestCase(18ul, 2ul, "NUMERIC(18, 2)")]
+        public void PostgresSchemaConfig_FormatsNumericPrecisionAndScale(ulong? precision, ulong? scale, string expected)
+        {
+            using var postgres = new PostgresMigration(new MigrationArgs(MigrationCommand.CodeGen, "Host=localhost;Database=DbEx.Test.NotUsed;Username=test;Password=test"));
+            var table = new DbTableSchema(postgres, "public", "employee");
+            var column = new DbColumnSchema(table, "salary", "numeric") { Precision = precision, Scale = scale, IsNullable = true };
+
+            Assert.AreEqual(expected, column.SqlType2);
+            Assert.AreEqual($"{expected} NULL", column.SqlType);
+        }
+
         [Test]
         public async Task SqlServerSelectSchema()
         {

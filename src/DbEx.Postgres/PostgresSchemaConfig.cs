@@ -346,7 +346,7 @@ public class PostgresSchemaConfig(PostgresMigration migration) : DatabaseSchemaC
             {
                 "CHARACTER VARYING" or "CHARACTER" => schema.Length.HasValue && schema.Length.Value > 0 ? $"({schema.Length.Value})" : "(MAX)",
                 "BIT" or "BIT VARYING" => schema.Length.HasValue && schema.Length.Value > 0 ? $"({schema.Length.Value})" : string.Empty,
-                "NUMERIC" => $"({schema.Precision}, {schema.Scale})",
+                "NUMERIC" => schema.Precision.HasValue ? (schema.Scale.HasValue ? $"({schema.Precision.Value}, {schema.Scale.Value})" : $"({schema.Precision.Value})") : string.Empty,
                 "TIMESTAMP WITHOUT TIME ZONE" or "TIMESTAMP WITH TIME ZONE" or "TIME WITH TIME ZONE" or "TIME WITHOUT TIME ZONE" => schema.Scale.HasValue && schema.Scale.Value > 0 ? $"({schema.Scale})" : string.Empty,
                 _ => string.Empty
             });
