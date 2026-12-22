@@ -2,6 +2,9 @@
 
 Represents the **NuGet** versions.
 
+## v3.6.1
+- *Security:* Updated `YamlDotNet` to `18.1.2` and `OnRamp` to `2.5.1` to address [CVE-2026-142212](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).
+
 ## v3.6.0
 - *Enhancement:* The `Schema` phase now skips when its script fingerprint matches the last successful run. Any migration script that runs and `Execute` invalidate the fingerprint; use `--force-schema` or `MigrationArgsBase.ForceSchema` to always execute. Changes made directly to the database are not detected. Skipping requires every schema script to be confirmed by its provider as definition-only (single batch, single statement); otherwise the phase always runs.
 - *Enhancement:* Removed the `dbup-sqlserver`, `dbup-postgresql` and `dbup-mysql` package dependencies; `GO` batch splitting and script tokenization are now provided by the new internal `SqlScriptParser` which is behavior-compatible with the DbUp implementation previously used (verified by differential tests). Schema-script structural analysis uses the new public `SqlLexer` base; dialect behavior is provided by overriding its protected members (see `PostgresSqlLexer` and `MySqlSqlLexer`), so a new provider can add its own without changing core.
